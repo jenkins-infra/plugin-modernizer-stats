@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import Layout from '../../src/components/Layout';
 
@@ -56,11 +56,11 @@ describe('Layout navigation and accessibility', () => {
     { path: '/', activeLabel: 'Dashboard', expectedAriaCurrent: 'page' },
     { path: '/plugins', activeLabel: 'Plugins', expectedAriaCurrent: 'page' },
     { path: '/recipes', activeLabel: 'Recipes', expectedAriaCurrent: 'page' },
-    { path: '/plugins/git-client', activeLabel: 'Plugins', expectedAriaCurrent: 'true' },
+    { path: '/plugins/git-client', activeLabel: 'Plugins', expectedAriaCurrent: 'page' },
     {
       path: '/recipes/io.jenkins.tools.pluginmodernizer.SetupJenkinsfile',
       activeLabel: 'Recipes',
-      expectedAriaCurrent: 'true',
+      expectedAriaCurrent: 'page',
     },
     { path: '/unknown-page', activeLabel: null, expectedAriaCurrent: null },
     { path: '/plugins-extra', activeLabel: null, expectedAriaCurrent: null },
@@ -98,7 +98,7 @@ describe('Layout navigation and accessibility', () => {
     expect(screen.getByRole('link', { name: 'Plugins' }).getAttribute('aria-current')).toBeNull();
   });
 
-  it('opens and closes the mobile navigation drawer when navigating on small viewports', () => {
+  it('opens and closes the mobile navigation drawer when navigating on small viewports', async () => {
     mockDesktopViewport(false);
     renderLayout('/');
 
@@ -107,5 +107,8 @@ describe('Layout navigation and accessibility', () => {
     fireEvent.click(pluginsLink);
 
     expect(screen.getByText('Plugins content')).toBeDefined();
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Close navigation menu' })).toBeNull();
+    });
   });
 });

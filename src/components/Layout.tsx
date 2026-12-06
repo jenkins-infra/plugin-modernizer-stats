@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { NavLink } from 'react-router-dom';
 import Box from '@mui/material/Box';
 import Drawer from '@mui/material/Drawer';
 import List from '@mui/material/List';
@@ -25,8 +25,6 @@ export default function Layout({ children }: { children: ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const theme = useTheme();
   const isDesktop = useMediaQuery(theme.breakpoints.up('md'));
-  const location = useLocation();
-
   const handleNavClick = () => {
     if (!isDesktop) setMobileOpen(false);
   };
@@ -76,15 +74,12 @@ export default function Layout({ children }: { children: ReactNode }) {
       >
         {navItems.map((item) => {
           const isIndex = item.path === '/';
-          const normalizedPath = location.pathname.replace(/\/+$/, '') || '/';
-          const isExactMatch = normalizedPath === item.path;
           return (
             <ListItemButton
               key={item.path}
               component={NavLink}
               to={item.path}
               end={isIndex}
-              aria-current={isExactMatch ? 'page' : 'true'}
               onClick={handleNavClick}
               sx={{
                 mx: 1,
