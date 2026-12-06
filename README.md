@@ -20,6 +20,8 @@ For what each page displays and how every figure is calculated, see [docs/statis
 - npm (latest stable version)
 - git (for cloning repo & version control)
 
+Step 3 below downloads the data from [jenkins-infra/metadata-plugin-modernizer](https://github.com/jenkins-infra/metadata-plugin-modernizer).
+
 ```bash
 # 1. Clone your fork of the repository
 git clone https://github.com/<your-user-name>/plugin-modernizer-stats.git
@@ -28,7 +30,7 @@ cd plugin-modernizer-stats
 # 2. Install dependencies
 npm ci
 
-# 3. Fetch metadata from jenkins-infra/metadata-plugin-modernizer
+# 3. Fetch metadata from https://github.com/jenkins-infra/metadata-plugin-modernizer
 npm run fetch-metadata
 
 # 4. Start the development server
