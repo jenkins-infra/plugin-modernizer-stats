@@ -16,7 +16,7 @@ For what each page displays and how every figure is calculated, see [docs/statis
 
 ### Prerequisites
 
-- Node.js 24 or later (the exact version is pinned in `.tool-versions`)
+- node.js (LTS version recommended)
 - npm (latest stable version)
 - git (for cloning repo & version control)
 
