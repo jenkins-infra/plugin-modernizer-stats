@@ -5,6 +5,9 @@ import CssBaseline from '@mui/material/CssBaseline';
 import { theme } from './theme';
 import './index.css';
 import App from './App.tsx';
+import { restorePreviewRedirect } from './util/previewRedirect';
+
+restorePreviewRedirect();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -5,16 +5,16 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: true
+permissions: {}
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    concurrency:
+      group: pages-build
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v7
 
@@ -29,7 +29,80 @@ jobs:
 
       - run: npm run build
 
+      - name: Upload production build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pages-dist
+          path: dist/
+          if-no-files-found: error
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: gh-pages
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - name: Checkout current default branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+
+      - name: Download production build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: pages-dist
+          path: dist
+
+      - name: Verify production build freshness
+        id: freshness
+        env:
+          TRIGGER_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ -z "$DEFAULT_BRANCH" ]; then
+            echo "::error::Missing repository default branch name."
+            exit 1
+          fi
+
+          NORMALIZED_TRIGGER_SHA="$(printf '%s' "$TRIGGER_SHA" | tr '[:upper:]' '[:lower:]')"
+          if [ -z "$NORMALIZED_TRIGGER_SHA" ] || ! echo "$NORMALIZED_TRIGGER_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::Missing or invalid triggering commit SHA: '$TRIGGER_SHA'"
+            exit 1
+          fi
+
+          CHECKOUT_HEAD_SHA="$(git rev-parse HEAD | tr '[:upper:]' '[:lower:]')"
+          REMOTE_LINE="$(git ls-remote --exit-code origin "refs/heads/${DEFAULT_BRANCH}" | head -n 1 || true)"
+          REMOTE_HEAD_SHA="$(printf '%s' "$REMOTE_LINE" | awk '{print $1}' | tr '[:upper:]' '[:lower:]')"
+
+          if [ -z "$REMOTE_HEAD_SHA" ] || ! echo "$REMOTE_HEAD_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::Failed to resolve current HEAD SHA of default branch '${DEFAULT_BRANCH}'."
+            exit 1
+          fi
+
+          echo "Event:               ${EVENT_NAME} (${EVENT_REF})"
+          echo "Default branch:      ${DEFAULT_BRANCH}"
+          echo "Trigger commit SHA:  ${NORMALIZED_TRIGGER_SHA}"
+          echo "Checked-out HEAD:    ${CHECKOUT_HEAD_SHA}"
+          echo "Live remote HEAD:    ${REMOTE_HEAD_SHA}"
+
+          if [ "$NORMALIZED_TRIGGER_SHA" != "$REMOTE_HEAD_SHA" ]; then
+            echo "::notice::Skipping stale production deployment: artifact commit (${NORMALIZED_TRIGGER_SHA}) does not match current ${DEFAULT_BRANCH} HEAD (${REMOTE_HEAD_SHA}), indicating a newer commit exists."
+            echo "is-fresh=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Production artifact matches current ${DEFAULT_BRANCH} HEAD (${REMOTE_HEAD_SHA})."
+          echo "is-fresh=true" >> "$GITHUB_OUTPUT"
+
       - name: Deploy to GitHub Pages
+        if: steps.freshness.outputs.is-fresh == 'true'
         uses: JamesIves/github-pages-deploy-action@fa24774553152dd7873cd16ebd8d959b010c5445 # v4.9.0
         with:
           branch: gh-pages
