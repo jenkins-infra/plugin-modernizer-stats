@@ -28,6 +28,9 @@ export default function PluginRow({ plugin, style }: PluginRowProps) {
       style={style}
       onClick={() => navigate(`/plugins/${encodeURIComponent(plugin.pluginName)}`)}
       onKeyDown={(e: React.KeyboardEvent) => {
+        if (e.target !== e.currentTarget) {
+          return;
+        }
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           navigate(`/plugins/${encodeURIComponent(plugin.pluginName)}`);
