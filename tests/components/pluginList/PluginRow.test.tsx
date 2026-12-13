@@ -33,10 +33,7 @@ const blazemeterPlugin: PluginReport = {
     m('success', 'io.jenkins.tools.pluginmodernizer.SetupJenkinsfile', '2025-09-03T08-05-48'),
     m('success', 'io.jenkins.tools.pluginmodernizer.SetupJenkinsfile', '2025-07-23T07-51-56'),
   ],
-  sourceUrls: {
-    repository: 'https://github.com/jenkinsci/blazemeter-plugin.git',
-    upstreamMetadata: '',
-  },
+  sourceUrls: { repository: 'https://github.com/jenkinsci/blazemeter-plugin.git', upstreamMetadata: '' },
 };
 
 const customHistoryPlugin: PluginReport = {
@@ -50,19 +47,10 @@ const customHistoryPlugin: PluginReport = {
     m('fail', 'io.jenkins.tools.pluginmodernizer.SetupJenkinsfile', '2025-09-03T08-08-19'),
     m('fail', 'io.jenkins.tools.pluginmodernizer.SetupJenkinsfile', '2025-07-23T07-55-02'),
   ],
-  sourceUrls: {
-    repository: 'https://github.com/jenkinsci/custom-history-plugin.git',
-    upstreamMetadata: '',
-  },
+  sourceUrls: { repository: 'https://github.com/jenkinsci/custom-history-plugin.git', upstreamMetadata: '' },
 };
 
-const style: React.CSSProperties = {
-  position: 'absolute',
-  top: 0,
-  left: 0,
-  width: '100%',
-  height: 72,
-};
+const style: React.CSSProperties = { position: 'absolute', top: 0, left: 0, width: '100%', height: 72 };
 
 function renderRow(plugin: PluginReport = blazemeterPlugin) {
   return render(
@@ -115,10 +103,7 @@ describe('PluginRow', () => {
   });
 
   it('hides GitHub link when no sourceUrls but keeps Jenkins link', () => {
-    const noUrlPlugin: PluginReport = {
-      ...blazemeterPlugin,
-      sourceUrls: undefined,
-    };
+    const noUrlPlugin: PluginReport = { ...blazemeterPlugin, sourceUrls: undefined };
     renderRow(noUrlPlugin);
     expect(screen.queryByLabelText('GitHub repository for BlazeMeterJenkinsPlugin')).toBeNull();
     expect(screen.getByLabelText('Jenkins plugin page for BlazeMeterJenkinsPlugin')).toBeDefined();
