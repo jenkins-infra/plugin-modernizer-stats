@@ -4,9 +4,15 @@ import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import { colors } from '../theme';
 
+const TITLE = 'Page Not Found | Jenkins Plugin Modernizer Stats';
+
 export default function NotFound() {
   useEffect(() => {
-    document.title = 'Page Not Found | Jenkins Plugin Modernizer Stats';
+    const previousTitle = document.title;
+    document.title = TITLE;
+    return () => {
+      if (document.title === TITLE) document.title = previousTitle;
+    };
   }, []);
 
   return (
