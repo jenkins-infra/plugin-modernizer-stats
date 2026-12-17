@@ -1,0 +1,112 @@
+name: Cleanup PR Preview
+
+on:
+  pull_request_target:
+    types:
+      - closed
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: gh-pages
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  cleanup-preview:
+    if: github.event.pull_request.base.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify PR cleanup event
+        id: verify
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const prPayload = context.payload.pull_request;
+            const expectedRepo = `${context.repo.owner}/${context.repo.repo}`;
+
+            if (!prPayload || !Number.isSafeInteger(prPayload.number) || prPayload.number <= 0) {
+              core.setFailed('Invalid or missing pull_request number in event payload.');
+              return;
+            }
+
+            const payloadBaseRepo = prPayload.base && prPayload.base.repo && prPayload.base.repo.full_name;
+            if (!payloadBaseRepo || payloadBaseRepo !== expectedRepo) {
+              core.setFailed(`PR #${prPayload.number} base repository '${payloadBaseRepo || 'undefined'}' does not match '${expectedRepo}'.`);
+              return;
+            }
+
+            const { data: pr } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: prPayload.number,
+            });
+
+            const apiBaseRepo = pr.base && pr.base.repo && pr.base.repo.full_name;
+            if (!apiBaseRepo || apiBaseRepo !== expectedRepo) {
+              core.setFailed(`PR #${prPayload.number} API base repository '${apiBaseRepo || 'undefined'}' does not match '${expectedRepo}'.`);
+              return;
+            }
+
+            if (pr.state !== 'closed') {
+              core.info(`PR #${pr.number} is currently '${pr.state}' (not closed). Skipping cleanup safely.`);
+              core.setOutput('should-cleanup', 'false');
+              return;
+            }
+
+            core.setOutput('should-cleanup', 'true');
+            core.setOutput('pr-number', String(pr.number));
+            core.setOutput('is-merged', String(Boolean(pr.merged)));
+            console.log(`Verified cleanup for PR #${pr.number} (merged=${Boolean(pr.merged)})`);
+
+      # Checkout only the trusted default branch so rossjrw/pr-preview-action
+      # has git repository context; never checkout or run PR-controlled code.
+      - name: Checkout default branch
+        if: steps.verify.outputs.should-cleanup == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+
+      - name: Remove preview
+        if: steps.verify.outputs.should-cleanup == 'true'
+        uses: rossjrw/pr-preview-action@873417d2df72380da1f3978378fb58560bcde976 # v1.8.2
+        with:
+          preview-branch: gh-pages
+          umbrella-dir: pr-preview
+          pr-number: ${{ steps.verify.outputs.pr-number }}
+          action: remove
+          comment: false
+
+      - name: Comment preview removed (PR merged)
+        if: steps.verify.outputs.should-cleanup == 'true' && steps.verify.outputs.is-merged == 'true'
+        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
+        with:
+          header: pr-preview
+          number: ${{ steps.verify.outputs.pr-number }}
+          message: |
+            <table><tr><td>========================================</td></tr><tr><td><img src="https://www.jenkins.io/images/logos/jenkins/jenkins.svg" width="17" alt="Jenkins"> <strong>PR Preview => Plugin Modernizer Stats</strong></td></tr><tr><td>========================================</td></tr></table>
+
+            | | |
+            | :--- | :--- |
+            | **Status** | :purple_heart: Preview removed — PR merged successfully! |
+
+            > :tada: _Changes are now live on the production site._
+
+      - name: Comment preview removed (PR closed)
+        if: steps.verify.outputs.should-cleanup == 'true' && steps.verify.outputs.is-merged == 'false'
+        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
+        with:
+          header: pr-preview
+          number: ${{ steps.verify.outputs.pr-number }}
+          message: |
+            <table><tr><td>========================================</td></tr><tr><td><img src="https://www.jenkins.io/images/logos/jenkins/jenkins.svg" width="17" alt="Jenkins"> <strong>PR Preview => Plugin Modernizer Stats</strong></td></tr><tr><td>========================================</td></tr></table>
+
+            | | |
+            | :--- | :--- |
+            | **Status** | :wastebasket: Preview removed |
+
+            > :wastebasket: _The preview for this PR has been cleaned up because the pull request was closed without merging._
