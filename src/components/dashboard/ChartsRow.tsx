@@ -15,9 +15,10 @@ const cardSx = {
 interface ChartsRowProps {
   migrationStatusOption: Record<string, unknown>;
   topRecipesOption: Record<string, unknown>;
+  topRecipesOnEvents?: Record<string, (params: { dataIndex?: number }) => void>;
 }
 
-export default function ChartsRow({ migrationStatusOption, topRecipesOption }: ChartsRowProps) {
+export default function ChartsRow({ migrationStatusOption, topRecipesOption, topRecipesOnEvents }: ChartsRowProps) {
   return (
     <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 3 }}>
       <Box sx={{ flex: '1 1 340px', minWidth: 0 }}>
@@ -47,7 +48,12 @@ export default function ChartsRow({ migrationStatusOption, topRecipesOption }: C
               View all &rarr;
             </MuiLink>
           </Box>
-          <ReactECharts option={topRecipesOption} style={{ height: '350px' }} theme="dark" />
+          <ReactECharts
+            option={topRecipesOption}
+            onEvents={topRecipesOnEvents}
+            style={{ height: '350px' }}
+            theme="dark"
+          />
         </Box>
       </Box>
     </Box>
