@@ -538,6 +538,38 @@ describe('dataClient', () => {
       console.log(`  mock data : BlazeMeterJenkinsPlugin has 0 failed migrations`);
       console.log(`  dataClient: CSV has ${lines.length - 1} data rows (+ 1 header)`);
     });
+
+    it('quotes carriage returns and neutralizes leading formula characters', async () => {
+      const report = makeReport({
+        plugins: {
+          FormulaTest: {
+            sourceUrls: { repository: '', upstreamMetadata: '' },
+            aggregatedMigrations: [
+              {
+                pluginVersion: '+1.0',
+                migrationName: '=HYPERLINK("http://evil")',
+                migrationId: '-bad-id',
+                migrationStatus: 'fail',
+                pullRequestUrl: '@mention\rline2',
+                key: 'k',
+                timestamp: '\t2025-09-03T08-13-07',
+              },
+            ],
+            failedMigrations: [],
+            modernizationMetadata: [],
+          },
+        },
+      });
+      mockFetchSuccess(report);
+      const client = await loadClient();
+
+      const result = await client.getPluginFailedMigrations('FormulaTest');
+
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const row = result.data.split('\n')[1];
+      expect(row).toBe(`'-bad-id,"'=HYPERLINK(""http://evil"")",fail,'+1.0,'\t2025-09-03T08-13-07,"'@mention\rline2"`);
+    });
   });
 
   describe('getAllPlugins', () => {
