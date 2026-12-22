@@ -3,6 +3,7 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import ArrowBackOutlined from '@mui/icons-material/ArrowBackOutlined';
 import { usePluginData } from '../hooks/useMetadata';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { colors } from '../theme';
 import { SkeletonDetail } from '../components/common/Skeleton';
 import ErrorBanner from '../components/common/ErrorBanner';
@@ -30,6 +31,7 @@ export default function PluginDetail() {
   const navigate = useNavigate();
   const pluginName = safeDecode(name ?? '');
   const { data: plugin, error, loading } = usePluginData(pluginName);
+  useDocumentTitle(plugin ? plugin.pluginName : pluginName || 'Plugin');
 
   const backButton = (
     <Button

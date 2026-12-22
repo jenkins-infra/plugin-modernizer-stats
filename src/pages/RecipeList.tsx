@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Box, Typography, FormControl, Select, MenuItem } from '@mui/material';
 import type { SelectChangeEvent } from '@mui/material/Select';
 import { useAllRecipes } from '../hooks/useMetadata';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { computeSuccessRate, getRateTier, shortRecipeName } from '../util/recipeStatus';
 import type { RateTier } from '../util/recipeStatus';
 import type { RecipeReport } from '../types';
@@ -43,6 +44,7 @@ const SORT_COMPARATORS: Record<SortKey, (a: RecipeReport, b: RecipeReport) => nu
 };
 
 export default function RecipeList() {
+  useDocumentTitle('Recipes');
   const { data: recipes, error, loading } = useAllRecipes();
   const [searchParams, setSearchParams] = useSearchParams();
   const search = searchParams.get('q') ?? '';

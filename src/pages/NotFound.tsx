@@ -1,19 +1,11 @@
-import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import { colors } from '../theme';
-
-const TITLE = 'Page Not Found | Jenkins Plugin Modernizer Stats';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 export default function NotFound() {
-  useEffect(() => {
-    const previousTitle = document.title;
-    document.title = TITLE;
-    return () => {
-      if (document.title === TITLE) document.title = previousTitle;
-    };
-  }, []);
+  useDocumentTitle('Page Not Found');
 
   return (
     <Box

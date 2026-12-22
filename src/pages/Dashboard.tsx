@@ -3,6 +3,7 @@ import Box from '@mui/material/Box';
 import Skeleton from '@mui/material/Skeleton';
 import { colors } from '../theme';
 import { useSummary } from '../hooks/useMetadata';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import ErrorBanner from '../components/common/ErrorBanner';
 import {
   DataFreshnessBanner,
@@ -14,6 +15,7 @@ import {
 } from '../components/dashboard';
 
 export default function Dashboard() {
+  useDocumentTitle('Dashboard');
   const { data, error, loading } = useSummary();
 
   const overview = data?.overview ?? null;

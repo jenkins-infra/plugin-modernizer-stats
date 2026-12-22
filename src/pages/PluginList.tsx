@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import { useAllPlugins } from '../hooks/useMetadata';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { deriveStatus } from '../util/pluginStatus';
 import { colors } from '../theme';
 import type { PluginReport, PluginStatusColor } from '../types';
@@ -28,6 +29,7 @@ function countByStatus(plugins: PluginReport[]) {
 }
 
 export default function PluginList() {
+  useDocumentTitle('Plugins');
   const { data: plugins, error, loading } = useAllPlugins();
   const [searchParams, setSearchParams] = useSearchParams();
   const search = searchParams.get('q') ?? '';
