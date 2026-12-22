@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import Table from '@mui/material/Table';
@@ -42,6 +43,8 @@ interface RecipeBreakdownProps {
 }
 
 export default function RecipeBreakdown({ migrations }: RecipeBreakdownProps) {
+  const navigate = useNavigate();
+
   const recipes = useMemo(() => {
     const map = new Map<string, RecipeRow>();
     for (const m of migrations) {
@@ -105,8 +108,25 @@ export default function RecipeBreakdown({ migrations }: RecipeBreakdownProps) {
               const statusLabel = r.fail > 0 ? '\u2717 Failed' : hasUnknown ? '? Unknown' : '\u2713 Modernized';
               const statusColor =
                 r.fail > 0 ? colors.error.light : hasUnknown ? colors.text.muted : colors.success.light;
+              const dest = `/recipes/${encodeURIComponent(r.fullId)}`;
               return (
-                <TableRow key={r.fullId} sx={{ '&:hover': { bgcolor: colors.bg.hoverSubtle } }}>
+                <TableRow
+                  key={r.fullId}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => navigate(dest)}
+                  onKeyDown={(e: React.KeyboardEvent) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      navigate(dest);
+                    }
+                  }}
+                  sx={{
+                    cursor: 'pointer',
+                    '&:hover': { bgcolor: colors.bg.hoverSubtle },
+                    '&:focus-visible': { outline: `2px solid ${colors.primary.dark}`, outlineOffset: -2 },
+                  }}
+                >
                   <TableCell sx={{ ...cellSx, color: colors.primary.dark, fontWeight: 500 }}>{r.name}</TableCell>
                   <TableCell sx={cellSx} align="center">
                     {r.applied}

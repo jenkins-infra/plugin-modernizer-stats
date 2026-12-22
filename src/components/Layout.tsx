@@ -73,7 +73,10 @@ export default function Layout({ children }: { children: ReactNode }) {
 
       <List sx={{ flex: 1, pt: 1, borderTop: 1, borderColor: 'divider' }}>
         {navItems.map((item) => {
-          const active = location.pathname === item.path;
+          const active =
+            item.path === '/'
+              ? location.pathname === '/'
+              : location.pathname === item.path || location.pathname.startsWith(`${item.path}/`);
           return (
             <ListItemButton
               key={item.path}
