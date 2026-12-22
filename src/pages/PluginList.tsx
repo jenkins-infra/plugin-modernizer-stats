@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import { useAllPlugins } from '../hooks/useMetadata';
@@ -12,6 +13,11 @@ import PluginSearchBar from '../components/pluginList/PluginSearchBar';
 import PluginVirtualList from '../components/pluginList/PluginVirtualList';
 
 type FilterKey = 'all' | PluginStatusColor;
+const VALID_FILTERS = new Set<FilterKey>(['all', 'green', 'red', 'blue', 'yellow', 'white']);
+
+function parseFilter(value: string | null): FilterKey {
+  return value && VALID_FILTERS.has(value as FilterKey) ? (value as FilterKey) : 'all';
+}
 
 function countByStatus(plugins: PluginReport[]) {
   const counts = { green: 0, red: 0, blue: 0, yellow: 0, white: 0 };
@@ -23,8 +29,33 @@ function countByStatus(plugins: PluginReport[]) {
 
 export default function PluginList() {
   const { data: plugins, error, loading } = useAllPlugins();
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<FilterKey>('all');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const search = searchParams.get('q') ?? '';
+  const statusFilter = parseFilter(searchParams.get('status'));
+
+  const setSearch = (value: string) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value) next.set('q', value);
+        else next.delete('q');
+        return next;
+      },
+      { replace: true }
+    );
+  };
+
+  const setStatusFilter = (value: FilterKey) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value !== 'all') next.set('status', value);
+        else next.delete('status');
+        return next;
+      },
+      { replace: true }
+    );
+  };
 
   const filtered = useMemo(() => {
     if (!plugins) return [];
@@ -39,8 +70,15 @@ export default function PluginList() {
   const statusCounts = useMemo(() => (plugins ? countByStatus(plugins) : null), [plugins]);
 
   const clearAll = () => {
-    setSearch('');
-    setStatusFilter('all');
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('q');
+        next.delete('status');
+        return next;
+      },
+      { replace: true }
+    );
   };
 
   if (loading) return <SkeletonList />;

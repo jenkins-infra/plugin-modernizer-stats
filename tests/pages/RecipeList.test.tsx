@@ -398,4 +398,40 @@ describe('RecipeList', () => {
     console.log(`  RecipeList   : AddCodeOwner shows /13 (not /12) and MigrateToJUnit5 shows /6 (not /5)`);
     console.log(`                 proving totalApplications is used, not successCount + failureCount`);
   });
+
+  it('initializes search, tier filter, and sort from URL query params', async () => {
+    mockClient.getAllRecipes.mockResolvedValue({ ok: true, data: mockRecipes });
+
+    render(
+      <MemoryRouter initialEntries={['/recipes?q=Setup&tier=low&sort=total-desc']}>
+        <RecipeList />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('SetupJenkinsfile')).toBeDefined();
+    });
+
+    expect((screen.getByPlaceholderText('Search a recipe…') as HTMLInputElement).value).toBe('Setup');
+    expect(screen.queryByText('SetupDependabot')).toBeNull();
+    expect(screen.queryByText('MigrateToJUnit5')).toBeNull();
+    expect(screen.getByText('Most Applied')).toBeDefined();
+  });
+
+  it('falls back to defaults when URL has invalid tier and sort params', async () => {
+    mockClient.getAllRecipes.mockResolvedValue({ ok: true, data: mockRecipes });
+
+    render(
+      <MemoryRouter initialEntries={['/recipes?tier=bogus&sort=bogus']}>
+        <RecipeList />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('AddCodeOwner')).toBeDefined();
+    });
+
+    expect(screen.getByText('SetupJenkinsfile')).toBeDefined();
+    expect(screen.getByText('Name A–Z')).toBeDefined();
+  });
 });

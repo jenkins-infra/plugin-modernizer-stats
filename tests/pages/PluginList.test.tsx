@@ -230,4 +230,39 @@ describe('PluginList', () => {
     expect(screen.queryByText('CustomHistory')).toBeNull();
     console.log(`  Mostly Passed: absint-a3 (7/8 success, 1 fail -> blue)`);
   });
+
+  it('initializes search and status filter from URL query params', async () => {
+    mockClient.getAllPlugins.mockResolvedValue({ ok: true, data: mockPlugins });
+
+    render(
+      <MemoryRouter initialEntries={['/plugins?q=absint&status=blue']}>
+        <PluginList />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('absint-a3')).toBeDefined();
+    });
+
+    expect((screen.getByPlaceholderText('Search a plugin…') as HTMLInputElement).value).toBe('absint');
+    expect(screen.queryByText('BlazeMeterJenkinsPlugin')).toBeNull();
+    expect(screen.queryByText('CustomHistory')).toBeNull();
+  });
+
+  it('falls back to "all" when URL has an invalid status param', async () => {
+    mockClient.getAllPlugins.mockResolvedValue({ ok: true, data: mockPlugins });
+
+    render(
+      <MemoryRouter initialEntries={['/plugins?status=invalid']}>
+        <PluginList />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('BlazeMeterJenkinsPlugin')).toBeDefined();
+    });
+
+    expect(screen.getByText('CustomHistory')).toBeDefined();
+    expect(screen.getByText('absint-a3')).toBeDefined();
+  });
 });
