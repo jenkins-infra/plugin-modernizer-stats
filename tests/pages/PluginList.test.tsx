@@ -265,4 +265,39 @@ describe('PluginList', () => {
     expect(screen.getByText('CustomHistory')).toBeDefined();
     expect(screen.getByText('absint-a3')).toBeDefined();
   });
+
+  it('sorts plugins by most migrations, most failures, and recently updated via URL param', async () => {
+    mockClient.getAllPlugins.mockResolvedValue({ ok: true, data: mockPlugins });
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/plugins?sort=migrations-desc']}>
+        <PluginList />
+      </MemoryRouter>
+    );
+    await waitFor(() => expect(screen.getByText('absint-a3')).toBeDefined());
+    let text = screen.getByTestId('virtual-list').textContent ?? '';
+    expect(text.indexOf('absint-a3')).toBeLessThan(text.indexOf('BlazeMeterJenkinsPlugin'));
+    unmount();
+
+    const { unmount: unmountFail } = render(
+      <MemoryRouter initialEntries={['/plugins?sort=failures-desc']}>
+        <PluginList />
+      </MemoryRouter>
+    );
+    await waitFor(() => expect(screen.getByText('CustomHistory')).toBeDefined());
+    text = screen.getByTestId('virtual-list').textContent ?? '';
+    expect(text.indexOf('CustomHistory')).toBeLessThan(text.indexOf('absint-a3'));
+    expect(text.indexOf('absint-a3')).toBeLessThan(text.indexOf('BlazeMeterJenkinsPlugin'));
+    unmountFail();
+
+    render(
+      <MemoryRouter initialEntries={['/plugins?sort=latest-desc']}>
+        <PluginList />
+      </MemoryRouter>
+    );
+    await waitFor(() => expect(screen.getByText('CustomHistory')).toBeDefined());
+    text = screen.getByTestId('virtual-list').textContent ?? '';
+    expect(text.indexOf('CustomHistory')).toBeLessThan(text.indexOf('BlazeMeterJenkinsPlugin'));
+    expect(text.indexOf('BlazeMeterJenkinsPlugin')).toBeLessThan(text.indexOf('absint-a3'));
+  });
 });
