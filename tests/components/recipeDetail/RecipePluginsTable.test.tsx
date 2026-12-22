@@ -129,4 +129,34 @@ describe('RecipePluginsTable', () => {
     expect(screen.getByText('2025-06-24')).toBeDefined();
     console.log('  RecipePluginsTable : all 5 real timestamps formatted as YYYY-MM-DD');
   });
+
+  it('filters plugins by search text and shows empty message when none match', () => {
+    renderTable();
+    const input = screen.getByPlaceholderText('Filter plugins…');
+    fireEvent.change(input, { target: { value: 'syslog' } });
+    expect(screen.getByText('syslog-logger')).toBeDefined();
+    expect(screen.queryByText('build-blocker-plugin')).toBeNull();
+
+    fireEvent.change(input, { target: { value: 'no-such-plugin' } });
+    expect(screen.getByText('No matching plugins')).toBeDefined();
+  });
+
+  it('paginates when there are more than 25 plugins', () => {
+    const manyPlugins: RecipeReport = {
+      ...addCodeOwnerRecipe,
+      plugins: Array.from({ length: 30 }, (_, i) => ({
+        pluginName: `plugin-${String(i).padStart(2, '0')}`,
+        status: 'success',
+        timestamp: `2026-01-${String(30 - Math.min(i, 29)).padStart(2, '0')}T00-00-00`,
+      })),
+    };
+    renderTable(manyPlugins);
+    expect(screen.getByText('1–25 of 30')).toBeDefined();
+    expect(screen.getByText('plugin-00')).toBeDefined();
+    expect(screen.queryByText('plugin-29')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go to next page' }));
+    expect(screen.getByText('plugin-29')).toBeDefined();
+    expect(screen.queryByText('plugin-00')).toBeNull();
+  });
 });

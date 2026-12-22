@@ -154,4 +154,34 @@ describe('RecipeFailuresBreakdown', () => {
     expect(icon).toBeDefined();
     console.log('  RecipeFailuresBreakdown : warning icon rendered');
   });
+
+  it('filters failed plugins by search text and shows empty message when none match', () => {
+    renderBreakdown();
+    const input = screen.getByPlaceholderText('Filter failed plugins…');
+    fireEvent.change(input, { target: { value: 'absint' } });
+    expect(screen.getByText('absint-a3')).toBeDefined();
+    expect(screen.queryByText('pipeline-multibranch-defaults')).toBeNull();
+
+    fireEvent.change(input, { target: { value: 'no-such-plugin' } });
+    expect(screen.getByText('No matching failed plugins')).toBeDefined();
+  });
+
+  it('paginates when there are more than 25 failed plugins', () => {
+    const manyFailed: RecipeReport = {
+      ...migrateToJUnit5,
+      plugins: Array.from({ length: 30 }, (_, i) => ({
+        pluginName: `failed-plugin-${String(i).padStart(2, '0')}`,
+        status: 'fail',
+        timestamp: `2026-01-${String(30 - Math.min(i, 29)).padStart(2, '0')}T00-00-00`,
+      })),
+    };
+    renderBreakdown(manyFailed);
+    expect(screen.getByText('1–25 of 30')).toBeDefined();
+    expect(screen.getByText('failed-plugin-00')).toBeDefined();
+    expect(screen.queryByText('failed-plugin-29')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go to next page' }));
+    expect(screen.getByText('failed-plugin-29')).toBeDefined();
+    expect(screen.queryByText('failed-plugin-00')).toBeNull();
+  });
 });
