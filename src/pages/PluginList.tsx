@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
@@ -54,6 +54,29 @@ export default function PluginList() {
   const search = searchParams.get('q') ?? '';
   const statusFilter = parseFilter(searchParams.get('status'));
   const sort = parseSort(searchParams.get('sort'));
+
+  useEffect(() => {
+    const rawQ = searchParams.get('q');
+    const rawStatus = searchParams.get('status');
+    const rawSort = searchParams.get('sort');
+    const next = new URLSearchParams(searchParams);
+    let changed = false;
+
+    if (rawQ !== null && rawQ === '') {
+      next.delete('q');
+      changed = true;
+    }
+    if (rawStatus !== null && parseFilter(rawStatus) === 'all') {
+      next.delete('status');
+      changed = true;
+    }
+    if (rawSort !== null && parseSort(rawSort) === 'name') {
+      next.delete('sort');
+      changed = true;
+    }
+
+    if (changed) setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   const setSearch = (value: string) => {
     setSearchParams(

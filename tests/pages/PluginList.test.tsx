@@ -1,7 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import type { PluginReport, Migration } from '../../src/types';
 
 vi.mock('../../src/lib/dataClient', () => ({
@@ -249,12 +249,18 @@ describe('PluginList', () => {
     expect(screen.queryByText('CustomHistory')).toBeNull();
   });
 
-  it('falls back to "all" when URL has an invalid status param', async () => {
+  it('falls back to "all" and removes invalid/default params from the URL', async () => {
     mockClient.getAllPlugins.mockResolvedValue({ ok: true, data: mockPlugins });
 
+    function LocationProbe() {
+      const location = useLocation();
+      return <div data-testid="location-search">{location.search}</div>;
+    }
+
     render(
-      <MemoryRouter initialEntries={['/plugins?status=invalid']}>
+      <MemoryRouter initialEntries={['/plugins?status=invalid&sort=name&q=']}>
         <PluginList />
+        <LocationProbe />
       </MemoryRouter>
     );
 
@@ -264,6 +270,9 @@ describe('PluginList', () => {
 
     expect(screen.getByText('CustomHistory')).toBeDefined();
     expect(screen.getByText('absint-a3')).toBeDefined();
+    await waitFor(() => {
+      expect(screen.getByTestId('location-search').textContent).toBe('');
+    });
   });
 
   it('sorts plugins by most migrations, most failures, and recently updated via URL param', async () => {

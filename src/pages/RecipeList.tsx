@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Box, Typography, FormControl, Select, MenuItem } from '@mui/material';
 import type { SelectChangeEvent } from '@mui/material/Select';
@@ -50,6 +50,29 @@ export default function RecipeList() {
   const search = searchParams.get('q') ?? '';
   const tierFilter = parseTier(searchParams.get('tier'));
   const sort = parseSort(searchParams.get('sort'));
+
+  useEffect(() => {
+    const rawQ = searchParams.get('q');
+    const rawTier = searchParams.get('tier');
+    const rawSort = searchParams.get('sort');
+    const next = new URLSearchParams(searchParams);
+    let changed = false;
+
+    if (rawQ !== null && rawQ === '') {
+      next.delete('q');
+      changed = true;
+    }
+    if (rawTier !== null && parseTier(rawTier) === 'all') {
+      next.delete('tier');
+      changed = true;
+    }
+    if (rawSort !== null && parseSort(rawSort) === 'name') {
+      next.delete('sort');
+      changed = true;
+    }
+
+    if (changed) setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   const setSearch = (value: string) => {
     setSearchParams(

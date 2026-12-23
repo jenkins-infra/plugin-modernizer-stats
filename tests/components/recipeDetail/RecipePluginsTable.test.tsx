@@ -159,4 +159,58 @@ describe('RecipePluginsTable', () => {
     expect(screen.getByText('plugin-29')).toBeDefined();
     expect(screen.queryByText('plugin-00')).toBeNull();
   });
+
+  it('filters plugins by status (Success, Failed, Unknown, All)', () => {
+    renderTable();
+    const select = screen.getByLabelText('Filter plugin status');
+
+    fireEvent.mouseDown(select);
+    fireEvent.click(screen.getByRole('option', { name: 'Success' }));
+    expect(screen.getByText('build-blocker-plugin')).toBeDefined();
+    expect(screen.queryByText('syslog-logger')).toBeNull();
+    expect(screen.queryByText('pipeline-keep-running-step')).toBeNull();
+
+    fireEvent.mouseDown(select);
+    fireEvent.click(screen.getByRole('option', { name: 'Failed' }));
+    expect(screen.getByText('syslog-logger')).toBeDefined();
+    expect(screen.queryByText('build-blocker-plugin')).toBeNull();
+    expect(screen.queryByText('pipeline-keep-running-step')).toBeNull();
+
+    fireEvent.mouseDown(select);
+    fireEvent.click(screen.getByRole('option', { name: 'Unknown' }));
+    expect(screen.getByText('pipeline-keep-running-step')).toBeDefined();
+    expect(screen.queryByText('build-blocker-plugin')).toBeNull();
+    expect(screen.queryByText('syslog-logger')).toBeNull();
+
+    fireEvent.mouseDown(select);
+    fireEvent.click(screen.getByRole('option', { name: 'All' }));
+    expect(screen.getByText('build-blocker-plugin')).toBeDefined();
+    expect(screen.getByText('syslog-logger')).toBeDefined();
+    expect(screen.getByText('pipeline-keep-running-step')).toBeDefined();
+  });
+
+  it('resets to page 1 when the status filter changes', () => {
+    const manyPlugins: RecipeReport = {
+      ...addCodeOwnerRecipe,
+      plugins: Array.from({ length: 30 }, (_, i) => ({
+        pluginName: `plugin-${String(i).padStart(2, '0')}`,
+        status: i === 29 ? 'fail' : 'success',
+        timestamp: `2026-01-${String(30 - Math.min(i, 29)).padStart(2, '0')}T00-00-00`,
+      })),
+    };
+    renderTable(manyPlugins);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go to next page' }));
+    expect(screen.getByText('26–30 of 30')).toBeDefined();
+    expect(screen.getByText('plugin-29')).toBeDefined();
+
+    fireEvent.mouseDown(screen.getByLabelText('Filter plugin status'));
+    fireEvent.click(screen.getByRole('option', { name: 'Failed' }));
+    expect(screen.getByText('plugin-29')).toBeDefined();
+
+    fireEvent.mouseDown(screen.getByLabelText('Filter plugin status'));
+    fireEvent.click(screen.getByRole('option', { name: 'Success' }));
+    expect(screen.getByText('1–25 of 29')).toBeDefined();
+    expect(screen.getByText('plugin-00')).toBeDefined();
+  });
 });

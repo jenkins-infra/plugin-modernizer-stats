@@ -1,7 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import type { RecipeReport } from '../../src/types';
 
 vi.mock('../../src/lib/dataClient', () => ({
@@ -418,12 +418,18 @@ describe('RecipeList', () => {
     expect(screen.getByText('Most Applied')).toBeDefined();
   });
 
-  it('falls back to defaults when URL has invalid tier and sort params', async () => {
+  it('falls back to defaults and removes invalid/default params from the URL', async () => {
     mockClient.getAllRecipes.mockResolvedValue({ ok: true, data: mockRecipes });
 
+    function LocationProbe() {
+      const location = useLocation();
+      return <div data-testid="location-search">{location.search}</div>;
+    }
+
     render(
-      <MemoryRouter initialEntries={['/recipes?tier=bogus&sort=bogus']}>
+      <MemoryRouter initialEntries={['/recipes?tier=bogus&sort=name&q=']}>
         <RecipeList />
+        <LocationProbe />
       </MemoryRouter>
     );
 
@@ -433,5 +439,8 @@ describe('RecipeList', () => {
 
     expect(screen.getByText('SetupJenkinsfile')).toBeDefined();
     expect(screen.getByText('Name A–Z')).toBeDefined();
+    await waitFor(() => {
+      expect(screen.getByTestId('location-search').textContent).toBe('');
+    });
   });
 });
