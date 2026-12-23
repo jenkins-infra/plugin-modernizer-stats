@@ -7,7 +7,7 @@ What each page shows and how the numbers are worked out.
 `npm run fetch-metadata` downloads one file,
 [`report.json`](https://jenkins-infra.github.io/metadata-plugin-modernizer/report.json), into
 `public/data/`. It is generated from the per-run records that the
-[Plugin Modernizer tool](https://github.com/jenkinsci/plugin-modernizer-tool) pushes to
+[Plugin Modernizer tool](https://github.com/jenkins-infra/plugin-modernizer-tool) pushes to
 [metadata-plugin-modernizer](https://github.com/jenkins-infra/metadata-plugin-modernizer). The site is
 static, so figures are as fresh as the last fetch — the dashboard shows the report's own timestamp.
 
@@ -27,6 +27,9 @@ Totals for plugins, migrations, successes and failures, all taken straight from 
   to more than the number of migrations.
 - **Recipes with Most Failures** — up to eight recipes with their success and failure counts.
 
+A summary line at the bottom shows the overall success rate, the number of recipes, and the pull
+request totals from the report: all, open, merged and closed.
+
 ## Plugins
 
 The list covers plugins with at least one migration recorded, searchable by name and filterable by four
@@ -36,10 +39,22 @@ when under half their migrations failed, and _Mostly Failed_ at half or more.
 A plugin is shown as **Not Reported** if any one of its migrations has no recorded outcome, whatever the
 others did.
 
-Each plugin's own page adds a per-recipe breakdown, its pull requests, its failed migrations, the full
-migration history with diff sizes and CI results, and a copy-ready `plugin-modernizer` command. Note
-that the plugin version and branch in the header come from the first migration that records them,
-while the last-updated date is the most recent.
+Each plugin's own page adds a monthly timeline of successes and failures, a per-recipe breakdown, its
+pull requests, its failed migrations, the full migration history with diff sizes and CI results, and a
+copy-ready `plugin-modernizer` command. A **Raw Data** section at the bottom previews the plugin's
+migrations as JSON and offers them as a download, along with a CSV of the failed migrations when there
+are any. Note that the plugin version and branch in the header come from the first migration that
+records them, while the last-updated date is the most recent.
+
+The plugin page header uses shorter names for the same statuses as the list:
+
+| List            | Plugin page |
+| --------------- | ----------- |
+| _All Passed_    | Modernized  |
+| _Mostly Passed_ | Partial     |
+| _Mostly Failed_ | Partial     |
+| _All Failed_    | Failed      |
+| _Not Reported_  | Unknown     |
 
 **"Modernized" on a plugin page means every migration in the report succeeded.** It does not mean the
 plugin is on the latest parent, baseline or dependencies.
@@ -55,10 +70,12 @@ Search matches the short recipe name — the part after the last dot — which i
 displays. The full id appears on hover.
 
 A recipe's own page adds its outcome split, including an **Other** slice for applications with no
-recorded outcome, a monthly timeline, and every plugin it was applied to. Those rows are applications,
-so a plugin the recipe ran against twice appears twice.
+recorded outcome, a monthly timeline, a copy-ready `plugin-modernizer` command, and every plugin it was
+applied to. Those rows are applications, so a plugin the recipe ran against twice appears twice. A
+**Failed Plugins** table below lists the failed applications, most recent first.
 
 ## Migrations are not pull requests
 
 Re-running a recipe force-pushes to the existing pull request rather than opening a new one, so
-migration counts are higher than pull request counts.
+migration counts are higher than pull request counts. Compare the pull request totals in the dashboard's
+summary line with its migration total to see the gap.
