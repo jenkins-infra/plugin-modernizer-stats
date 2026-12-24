@@ -72,7 +72,8 @@ export default function PRHistory({ migrations }: PRHistoryProps) {
       }
     }
     entries.sort((a, b) => b.date.localeCompare(a.date));
-    return entries;
+    // Re-runs push to the same PR, so keep only its latest entry
+    return entries.filter((pr, i) => entries.findIndex((other) => other.url === pr.url) === i);
   }, [migrations]);
 
   if (prs.length === 0) return null;
