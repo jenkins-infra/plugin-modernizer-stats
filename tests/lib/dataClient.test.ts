@@ -418,18 +418,13 @@ describe('dataClient', () => {
       console.log(`  dataClient: recipeId=${result.data.recipeId}, totalApplications=${result.data.totalApplications}`);
     });
 
-    it('returns error for unknown recipe', async () => {
+    it('returns null data for unknown recipe', async () => {
       mockFetchSuccess(makeReport());
       const client = await loadClient();
 
       const result = await client.getRecipe('nonexistent');
 
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.error).toContain('nonexistent');
-        console.log(`  mock data : recipe "nonexistent" does not exist`);
-        console.log(`  dataClient: error="${result.error}"`);
-      }
+      expect(result).toEqual({ ok: true, data: null });
     });
   });
 
@@ -490,18 +485,13 @@ describe('dataClient', () => {
       );
     });
 
-    it('returns error for unknown plugin', async () => {
+    it('returns null data for unknown plugin', async () => {
       mockFetchSuccess(makeReport());
       const client = await loadClient();
 
       const result = await client.getPluginReport('nonexistent');
 
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.error).toContain('nonexistent');
-        console.log(`  mock data : plugin "nonexistent" does not exist`);
-        console.log(`  dataClient: error="${result.error}"`);
-      }
+      expect(result).toEqual({ ok: true, data: null });
     });
   });
 
