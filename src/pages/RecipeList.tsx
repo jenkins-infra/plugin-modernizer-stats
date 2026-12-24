@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Box, Typography, FormControl, Select, MenuItem } from '@mui/material';
 import type { SelectChangeEvent } from '@mui/material/Select';
@@ -47,7 +47,8 @@ export default function RecipeList() {
   useDocumentTitle('Recipes');
   const { data: recipes, error, loading } = useAllRecipes();
   const [searchParams, setSearchParams] = useSearchParams();
-  const search = searchParams.get('q') ?? '';
+  const urlSearch = searchParams.get('q') ?? '';
+  const [search, setSearchState] = useState(urlSearch);
   const tierFilter = parseTier(searchParams.get('tier'));
   const sort = parseSort(searchParams.get('sort'));
 
@@ -58,10 +59,16 @@ export default function RecipeList() {
     const next = new URLSearchParams(searchParams);
     let changed = false;
 
-    if (rawQ !== null && rawQ === '') {
+    if (search) {
+      if (rawQ !== search) {
+        next.set('q', search);
+        changed = true;
+      }
+    } else if (rawQ !== null) {
       next.delete('q');
       changed = true;
     }
+
     if (rawTier !== null && parseTier(rawTier) === 'all') {
       next.delete('tier');
       changed = true;
@@ -72,18 +79,10 @@ export default function RecipeList() {
     }
 
     if (changed) setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams]);
+  }, [search, searchParams, setSearchParams]);
 
   const setSearch = (value: string) => {
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        if (value) next.set('q', value);
-        else next.delete('q');
-        return next;
-      },
-      { replace: true }
-    );
+    setSearchState(value);
   };
 
   const setTierFilter = (value: TierFilter) => {
@@ -125,6 +124,7 @@ export default function RecipeList() {
   const tierCounts = useMemo(() => (recipes ? countByTier(recipes) : null), [recipes]);
 
   const clearAll = () => {
+    setSearchState('');
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);

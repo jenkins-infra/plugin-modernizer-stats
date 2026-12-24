@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
@@ -51,7 +51,8 @@ export default function PluginList() {
   useDocumentTitle('Plugins');
   const { data: plugins, error, loading } = useAllPlugins();
   const [searchParams, setSearchParams] = useSearchParams();
-  const search = searchParams.get('q') ?? '';
+  const urlSearch = searchParams.get('q') ?? '';
+  const [search, setSearchState] = useState(urlSearch);
   const statusFilter = parseFilter(searchParams.get('status'));
   const sort = parseSort(searchParams.get('sort'));
 
@@ -62,10 +63,16 @@ export default function PluginList() {
     const next = new URLSearchParams(searchParams);
     let changed = false;
 
-    if (rawQ !== null && rawQ === '') {
+    if (search) {
+      if (rawQ !== search) {
+        next.set('q', search);
+        changed = true;
+      }
+    } else if (rawQ !== null) {
       next.delete('q');
       changed = true;
     }
+
     if (rawStatus !== null && parseFilter(rawStatus) === 'all') {
       next.delete('status');
       changed = true;
@@ -76,18 +83,10 @@ export default function PluginList() {
     }
 
     if (changed) setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams]);
+  }, [search, searchParams, setSearchParams]);
 
   const setSearch = (value: string) => {
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        if (value) next.set('q', value);
-        else next.delete('q');
-        return next;
-      },
-      { replace: true }
-    );
+    setSearchState(value);
   };
 
   const setStatusFilter = (value: FilterKey) => {
@@ -129,6 +128,7 @@ export default function PluginList() {
   const statusCounts = useMemo(() => (plugins ? countByStatus(plugins) : null), [plugins]);
 
   const clearAll = () => {
+    setSearchState('');
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);

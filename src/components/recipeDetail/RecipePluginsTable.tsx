@@ -220,7 +220,7 @@ export default function RecipePluginsTable({ recipe }: RecipePluginsTableProps) 
           </TableBody>
         </Table>
       </TableContainer>
-      {filtered.length > rowsPerPage || page > 0 ? (
+      {filtered.length > ROWS_PER_PAGE_OPTIONS[0] || page > 0 ? (
         <TablePagination
           component="div"
           count={filtered.length}

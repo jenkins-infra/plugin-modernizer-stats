@@ -213,4 +213,22 @@ describe('RecipePluginsTable', () => {
     expect(screen.getByText('1–25 of 29')).toBeDefined();
     expect(screen.getByText('plugin-00')).toBeDefined();
   });
+
+  it('keeps the pager visible when choosing a page size larger than the row count', () => {
+    const manyPlugins: RecipeReport = {
+      ...addCodeOwnerRecipe,
+      plugins: Array.from({ length: 30 }, (_, i) => ({
+        pluginName: `plugin-${String(i).padStart(2, '0')}`,
+        status: 'success',
+        timestamp: `2026-01-${String(30 - Math.min(i, 29)).padStart(2, '0')}T00-00-00`,
+      })),
+    };
+    renderTable(manyPlugins);
+
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: /rows per page/i }));
+    fireEvent.click(screen.getByRole('option', { name: '100' }));
+
+    expect(screen.getByText('1–30 of 30')).toBeDefined();
+    expect(screen.getByRole('combobox', { name: /rows per page/i })).toBeDefined();
+  });
 });

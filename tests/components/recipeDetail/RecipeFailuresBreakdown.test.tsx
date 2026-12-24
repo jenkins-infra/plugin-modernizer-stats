@@ -184,4 +184,22 @@ describe('RecipeFailuresBreakdown', () => {
     expect(screen.getByText('failed-plugin-29')).toBeDefined();
     expect(screen.queryByText('failed-plugin-00')).toBeNull();
   });
+
+  it('keeps the pager visible when choosing a page size larger than the row count', () => {
+    const manyFailed: RecipeReport = {
+      ...migrateToJUnit5,
+      plugins: Array.from({ length: 30 }, (_, i) => ({
+        pluginName: `failed-plugin-${String(i).padStart(2, '0')}`,
+        status: 'fail',
+        timestamp: `2026-01-${String(30 - Math.min(i, 29)).padStart(2, '0')}T00-00-00`,
+      })),
+    };
+    renderBreakdown(manyFailed);
+
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: /rows per page/i }));
+    fireEvent.click(screen.getByRole('option', { name: '100' }));
+
+    expect(screen.getByText('1–30 of 30')).toBeDefined();
+    expect(screen.getByRole('combobox', { name: /rows per page/i })).toBeDefined();
+  });
 });
