@@ -52,7 +52,8 @@ export default function PluginList() {
   const { data: plugins, error, loading } = useAllPlugins();
   const [searchParams, setSearchParams] = useSearchParams();
   const urlSearch = searchParams.get('q') ?? '';
-  const [search, setSearchState] = useState(urlSearch);
+const [search, setSearchState] = useState(urlSearch);
+  useEffect(() => setSearchState(urlSearch), [urlSearch]);
   const statusFilter = parseFilter(searchParams.get('status'));
   const sort = parseSort(searchParams.get('sort'));
 
