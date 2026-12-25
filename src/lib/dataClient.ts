@@ -164,10 +164,11 @@ export const dataClient = {
     const headers = ['migrationId', 'migrationName', 'migrationStatus', 'pluginVersion', 'timestamp', 'pullRequestUrl'];
 
     const escapeCsv = (value: string): string => {
-      if (value.includes(',') || value.includes('"') || value.includes('\n')) {
-        return `"${value.replace(/"/g, '""')}"`;
+      const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+      if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe.includes('\r')) {
+        return `"${safe.replace(/"/g, '""')}"`;
       }
-      return value;
+      return safe;
     };
 
     const rows = failed.map((m) =>

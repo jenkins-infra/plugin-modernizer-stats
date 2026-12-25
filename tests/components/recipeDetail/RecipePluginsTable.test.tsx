@@ -129,4 +129,106 @@ describe('RecipePluginsTable', () => {
     expect(screen.getByText('2025-06-24')).toBeDefined();
     console.log('  RecipePluginsTable : all 5 real timestamps formatted as YYYY-MM-DD');
   });
+
+  it('filters plugins by search text and shows empty message when none match', () => {
+    renderTable();
+    const input = screen.getByPlaceholderText('Filter plugins…');
+    fireEvent.change(input, { target: { value: 'syslog' } });
+    expect(screen.getByText('syslog-logger')).toBeDefined();
+    expect(screen.queryByText('build-blocker-plugin')).toBeNull();
+
+    fireEvent.change(input, { target: { value: 'no-such-plugin' } });
+    expect(screen.getByText('No matching plugins')).toBeDefined();
+  });
+
+  it('paginates when there are more than 25 plugins', () => {
+    const manyPlugins: RecipeReport = {
+      ...addCodeOwnerRecipe,
+      plugins: Array.from({ length: 30 }, (_, i) => ({
+        pluginName: `plugin-${String(i).padStart(2, '0')}`,
+        status: 'success',
+        timestamp: `2026-01-${String(30 - Math.min(i, 29)).padStart(2, '0')}T00-00-00`,
+      })),
+    };
+    renderTable(manyPlugins);
+    expect(screen.getByText('1–25 of 30')).toBeDefined();
+    expect(screen.getByText('plugin-00')).toBeDefined();
+    expect(screen.queryByText('plugin-29')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go to next page' }));
+    expect(screen.getByText('plugin-29')).toBeDefined();
+    expect(screen.queryByText('plugin-00')).toBeNull();
+  });
+
+  it('filters plugins by status (Success, Failed, Unknown, All)', () => {
+    renderTable();
+    const select = screen.getByLabelText('Filter plugin status');
+
+    fireEvent.mouseDown(select);
+    fireEvent.click(screen.getByRole('option', { name: 'Success' }));
+    expect(screen.getByText('build-blocker-plugin')).toBeDefined();
+    expect(screen.queryByText('syslog-logger')).toBeNull();
+    expect(screen.queryByText('pipeline-keep-running-step')).toBeNull();
+
+    fireEvent.mouseDown(select);
+    fireEvent.click(screen.getByRole('option', { name: 'Failed' }));
+    expect(screen.getByText('syslog-logger')).toBeDefined();
+    expect(screen.queryByText('build-blocker-plugin')).toBeNull();
+    expect(screen.queryByText('pipeline-keep-running-step')).toBeNull();
+
+    fireEvent.mouseDown(select);
+    fireEvent.click(screen.getByRole('option', { name: 'Unknown' }));
+    expect(screen.getByText('pipeline-keep-running-step')).toBeDefined();
+    expect(screen.queryByText('build-blocker-plugin')).toBeNull();
+    expect(screen.queryByText('syslog-logger')).toBeNull();
+
+    fireEvent.mouseDown(select);
+    fireEvent.click(screen.getByRole('option', { name: 'All' }));
+    expect(screen.getByText('build-blocker-plugin')).toBeDefined();
+    expect(screen.getByText('syslog-logger')).toBeDefined();
+    expect(screen.getByText('pipeline-keep-running-step')).toBeDefined();
+  });
+
+  it('resets to page 1 when the status filter changes', () => {
+    const manyPlugins: RecipeReport = {
+      ...addCodeOwnerRecipe,
+      plugins: Array.from({ length: 30 }, (_, i) => ({
+        pluginName: `plugin-${String(i).padStart(2, '0')}`,
+        status: i === 29 ? 'fail' : 'success',
+        timestamp: `2026-01-${String(30 - Math.min(i, 29)).padStart(2, '0')}T00-00-00`,
+      })),
+    };
+    renderTable(manyPlugins);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go to next page' }));
+    expect(screen.getByText('26–30 of 30')).toBeDefined();
+    expect(screen.getByText('plugin-29')).toBeDefined();
+
+    fireEvent.mouseDown(screen.getByLabelText('Filter plugin status'));
+    fireEvent.click(screen.getByRole('option', { name: 'Failed' }));
+    expect(screen.getByText('plugin-29')).toBeDefined();
+
+    fireEvent.mouseDown(screen.getByLabelText('Filter plugin status'));
+    fireEvent.click(screen.getByRole('option', { name: 'Success' }));
+    expect(screen.getByText('1–25 of 29')).toBeDefined();
+    expect(screen.getByText('plugin-00')).toBeDefined();
+  });
+
+  it('keeps the pager visible when choosing a page size larger than the row count', () => {
+    const manyPlugins: RecipeReport = {
+      ...addCodeOwnerRecipe,
+      plugins: Array.from({ length: 30 }, (_, i) => ({
+        pluginName: `plugin-${String(i).padStart(2, '0')}`,
+        status: 'success',
+        timestamp: `2026-01-${String(30 - Math.min(i, 29)).padStart(2, '0')}T00-00-00`,
+      })),
+    };
+    renderTable(manyPlugins);
+
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: /rows per page/i }));
+    fireEvent.click(screen.getByRole('option', { name: '100' }));
+
+    expect(screen.getByText('1–30 of 30')).toBeDefined();
+    expect(screen.getByRole('combobox', { name: /rows per page/i })).toBeDefined();
+  });
 });

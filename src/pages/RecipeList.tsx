@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Box, Typography, FormControl, Select, MenuItem } from '@mui/material';
 import type { SelectChangeEvent } from '@mui/material/Select';
 import { useAllRecipes } from '../hooks/useMetadata';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { computeSuccessRate, getRateTier, shortRecipeName } from '../util/recipeStatus';
 import type { RateTier } from '../util/recipeStatus';
 import type { RecipeReport } from '../types';
@@ -14,6 +16,17 @@ import RecipeVirtualList from '../components/recipeList/RecipeVirtualList';
 
 type TierFilter = 'all' | RateTier;
 type SortKey = 'name' | 'rate-desc' | 'rate-asc' | 'total-desc';
+
+const VALID_TIERS = new Set<TierFilter>(['all', 'high', 'medium', 'low']);
+const VALID_SORTS = new Set<SortKey>(['name', 'rate-desc', 'rate-asc', 'total-desc']);
+
+function parseTier(value: string | null): TierFilter {
+  return value && VALID_TIERS.has(value as TierFilter) ? (value as TierFilter) : 'all';
+}
+
+function parseSort(value: string | null): SortKey {
+  return value && VALID_SORTS.has(value as SortKey) ? (value as SortKey) : 'name';
+}
 
 function countByTier(recipes: RecipeReport[]): Record<RateTier, number> {
   const counts: Record<RateTier, number> = { high: 0, medium: 0, low: 0 };
@@ -31,10 +44,79 @@ const SORT_COMPARATORS: Record<SortKey, (a: RecipeReport, b: RecipeReport) => nu
 };
 
 export default function RecipeList() {
+  useDocumentTitle('Recipes');
   const { data: recipes, error, loading } = useAllRecipes();
-  const [search, setSearch] = useState('');
-  const [tierFilter, setTierFilter] = useState<TierFilter>('all');
-  const [sort, setSort] = useState<SortKey>('name');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlSearch = searchParams.get('q') ?? '';
+  const [search, setSearchState] = useState(urlSearch);
+  const [prevUrlSearch, setPrevUrlSearch] = useState(urlSearch);
+  const tierFilter = parseTier(searchParams.get('tier'));
+  const sort = parseSort(searchParams.get('sort'));
+
+  if (urlSearch !== prevUrlSearch) {
+    setPrevUrlSearch(urlSearch);
+    if (urlSearch !== search) setSearchState(urlSearch);
+  }
+
+  useEffect(() => {
+    const rawQ = searchParams.get('q');
+    const rawTier = searchParams.get('tier');
+    const rawSort = searchParams.get('sort');
+    const next = new URLSearchParams(searchParams);
+    let changed = false;
+
+    if (rawQ !== null && rawQ === '') {
+      next.delete('q');
+      changed = true;
+    }
+    if (rawTier !== null && parseTier(rawTier) === 'all') {
+      next.delete('tier');
+      changed = true;
+    }
+    if (rawSort !== null && parseSort(rawSort) === 'name') {
+      next.delete('sort');
+      changed = true;
+    }
+
+    if (changed) setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  const setSearch = (value: string) => {
+    setSearchState(value);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value) next.set('q', value);
+        else next.delete('q');
+        return next;
+      },
+      { replace: true }
+    );
+  };
+
+  const setTierFilter = (value: TierFilter) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value !== 'all') next.set('tier', value);
+        else next.delete('tier');
+        return next;
+      },
+      { replace: true }
+    );
+  };
+
+  const setSort = (value: SortKey) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value !== 'name') next.set('sort', value);
+        else next.delete('sort');
+        return next;
+      },
+      { replace: true }
+    );
+  };
 
   const filtered = useMemo(() => {
     if (!recipes) return [];
@@ -51,8 +133,16 @@ export default function RecipeList() {
   const tierCounts = useMemo(() => (recipes ? countByTier(recipes) : null), [recipes]);
 
   const clearAll = () => {
-    setSearch('');
-    setTierFilter('all');
+    setSearchState('');
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('q');
+        next.delete('tier');
+        return next;
+      },
+      { replace: true }
+    );
   };
 
   if (loading) return <SkeletonList />;

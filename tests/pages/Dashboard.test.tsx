@@ -1,7 +1,13 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+
+const mockNavigate = vi.fn();
+vi.mock('react-router-dom', async () => {
+  const actual = await vi.importActual('react-router-dom');
+  return { ...actual, useNavigate: () => mockNavigate };
+});
 
 vi.mock('../../src/lib/dataClient', () => ({
   dataClient: {
@@ -10,8 +16,15 @@ vi.mock('../../src/lib/dataClient', () => ({
 }));
 
 vi.mock('echarts-for-react', () => ({
-  default: (props: { option: Record<string, unknown> }) => (
-    <div data-testid="echarts-mock" data-option={JSON.stringify(props.option)} />
+  default: (props: {
+    option: Record<string, unknown>;
+    onEvents?: Record<string, (params: { dataIndex?: number }) => void>;
+  }) => (
+    <div
+      data-testid="echarts-mock"
+      data-option={JSON.stringify(props.option)}
+      onClick={() => props.onEvents?.click?.({ dataIndex: 0 })}
+    />
   ),
 }));
 
@@ -203,5 +216,18 @@ describe('Dashboard', () => {
 
     expect(screen.getByText(/SetupJenkinsfile/)).toBeDefined();
     console.log('  Dashboard : top failing recipes includes SetupJenkinsfile');
+  });
+
+  it('navigates to recipe detail when clicking a bar in the Recipe Performance chart', async () => {
+    mockNavigate.mockClear();
+    renderDashboard();
+
+    await waitFor(() => {
+      expect(screen.getByText('Total Plugins')).toBeDefined();
+    });
+
+    const charts = screen.getAllByTestId('echarts-mock');
+    fireEvent.click(charts[1]);
+    expect(mockNavigate).toHaveBeenCalledWith('/recipes/io.jenkins.tools.pluginmodernizer.SetupJenkinsfile');
   });
 });

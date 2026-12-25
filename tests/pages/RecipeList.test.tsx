@@ -1,7 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import type { RecipeReport } from '../../src/types';
 
 vi.mock('../../src/lib/dataClient', () => ({
@@ -397,5 +397,88 @@ describe('RecipeList', () => {
     expect(text).toContain('/6');
     console.log(`  RecipeList   : AddCodeOwner shows /13 (not /12) and MigrateToJUnit5 shows /6 (not /5)`);
     console.log(`                 proving totalApplications is used, not successCount + failureCount`);
+  });
+
+  it('initializes search, tier filter, and sort from URL query params', async () => {
+    mockClient.getAllRecipes.mockResolvedValue({ ok: true, data: mockRecipes });
+
+    render(
+      <MemoryRouter initialEntries={['/recipes?q=Setup&tier=low&sort=total-desc']}>
+        <RecipeList />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('SetupJenkinsfile')).toBeDefined();
+    });
+
+    expect((screen.getByPlaceholderText('Search a recipe…') as HTMLInputElement).value).toBe('Setup');
+    expect(screen.queryByText('SetupDependabot')).toBeNull();
+    expect(screen.queryByText('MigrateToJUnit5')).toBeNull();
+    expect(screen.getByText('Most Applied')).toBeDefined();
+  });
+
+  it('falls back to defaults and removes invalid/default params from the URL', async () => {
+    mockClient.getAllRecipes.mockResolvedValue({ ok: true, data: mockRecipes });
+
+    function LocationProbe() {
+      const location = useLocation();
+      return <div data-testid="location-search">{location.search}</div>;
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/recipes?tier=bogus&sort=name&q=']}>
+        <RecipeList />
+        <LocationProbe />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('AddCodeOwner')).toBeDefined();
+    });
+
+    expect(screen.getByText('SetupJenkinsfile')).toBeDefined();
+    expect(screen.getByText('Name A–Z')).toBeDefined();
+    await waitFor(() => {
+      expect(screen.getByTestId('location-search').textContent).toBe('');
+    });
+  });
+
+  it('syncs search state when the URL q param changes externally', async () => {
+    mockClient.getAllRecipes.mockResolvedValue({ ok: true, data: mockRecipes });
+
+    function NavHelper() {
+      const navigate = useNavigate();
+      const location = useLocation();
+      return (
+        <>
+          <button type="button" onClick={() => navigate('/recipes?q=JUNIT')}>
+            Go JUnit
+          </button>
+          <div data-testid="location-search">{location.search}</div>
+        </>
+      );
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/recipes?q=AddCode']}>
+        <RecipeList />
+        <NavHelper />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('AddCodeOwner')).toBeDefined();
+    });
+    expect((screen.getByPlaceholderText('Search a recipe…') as HTMLInputElement).value).toBe('AddCode');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go JUnit' }));
+
+    await waitFor(() => {
+      expect((screen.getByPlaceholderText('Search a recipe…') as HTMLInputElement).value).toBe('JUNIT');
+    });
+    expect(screen.getByText('MigrateToJUnit5')).toBeDefined();
+    expect(screen.queryByText('AddCodeOwner')).toBeNull();
+    expect(screen.getByTestId('location-search').textContent).toBe('?q=JUNIT');
   });
 });
