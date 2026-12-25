@@ -53,6 +53,7 @@ export default function PluginList() {
   const [searchParams, setSearchParams] = useSearchParams();
   const urlSearch = searchParams.get('q') ?? '';
   const [search, setSearchState] = useState(urlSearch);
+  const [prevUrlSearch, setPrevUrlSearch] = useState(urlSearch);
   const statusFilter = parseFilter(searchParams.get('status'));
   const sort = parseSort(searchParams.get('sort'));
 
