@@ -1,7 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import type { PluginReport, Migration } from '../../src/types';
 
 vi.mock('../../src/lib/dataClient', () => ({
@@ -308,5 +308,43 @@ describe('PluginList', () => {
     text = screen.getByTestId('virtual-list').textContent ?? '';
     expect(text.indexOf('CustomHistory')).toBeLessThan(text.indexOf('BlazeMeterJenkinsPlugin'));
     expect(text.indexOf('BlazeMeterJenkinsPlugin')).toBeLessThan(text.indexOf('absint-a3'));
+  });
+
+  it('syncs search state when the URL q param changes externally', async () => {
+    mockClient.getAllPlugins.mockResolvedValue({ ok: true, data: mockPlugins });
+
+    function NavHelper() {
+      const navigate = useNavigate();
+      const location = useLocation();
+      return (
+        <>
+          <button type="button" onClick={() => navigate('/plugins?q=Custom')}>
+            Go Custom
+          </button>
+          <div data-testid="location-search">{location.search}</div>
+        </>
+      );
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/plugins?q=absint']}>
+        <PluginList />
+        <NavHelper />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('absint-a3')).toBeDefined();
+    });
+    expect((screen.getByPlaceholderText('Search a plugin…') as HTMLInputElement).value).toBe('absint');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go Custom' }));
+
+    await waitFor(() => {
+      expect((screen.getByPlaceholderText('Search a plugin…') as HTMLInputElement).value).toBe('Custom');
+    });
+    expect(screen.getByText('CustomHistory')).toBeDefined();
+    expect(screen.queryByText('absint-a3')).toBeNull();
+    expect(screen.getByTestId('location-search').textContent).toBe('?q=Custom');
   });
 });

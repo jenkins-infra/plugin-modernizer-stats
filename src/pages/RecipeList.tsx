@@ -49,8 +49,14 @@ export default function RecipeList() {
   const [searchParams, setSearchParams] = useSearchParams();
   const urlSearch = searchParams.get('q') ?? '';
   const [search, setSearchState] = useState(urlSearch);
+  const [prevUrlSearch, setPrevUrlSearch] = useState(urlSearch);
   const tierFilter = parseTier(searchParams.get('tier'));
   const sort = parseSort(searchParams.get('sort'));
+
+  if (urlSearch !== prevUrlSearch) {
+    setPrevUrlSearch(urlSearch);
+    if (urlSearch !== search) setSearchState(urlSearch);
+  }
 
   useEffect(() => {
     const rawQ = searchParams.get('q');
@@ -59,16 +65,10 @@ export default function RecipeList() {
     const next = new URLSearchParams(searchParams);
     let changed = false;
 
-    if (search) {
-      if (rawQ !== search) {
-        next.set('q', search);
-        changed = true;
-      }
-    } else if (rawQ !== null) {
+    if (rawQ !== null && rawQ === '') {
       next.delete('q');
       changed = true;
     }
-
     if (rawTier !== null && parseTier(rawTier) === 'all') {
       next.delete('tier');
       changed = true;
@@ -79,10 +79,19 @@ export default function RecipeList() {
     }
 
     if (changed) setSearchParams(next, { replace: true });
-  }, [search, searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams]);
 
   const setSearch = (value: string) => {
     setSearchState(value);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value) next.set('q', value);
+        else next.delete('q');
+        return next;
+      },
+      { replace: true }
+    );
   };
 
   const setTierFilter = (value: TierFilter) => {

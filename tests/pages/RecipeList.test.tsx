@@ -1,7 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import type { RecipeReport } from '../../src/types';
 
 vi.mock('../../src/lib/dataClient', () => ({
@@ -442,5 +442,43 @@ describe('RecipeList', () => {
     await waitFor(() => {
       expect(screen.getByTestId('location-search').textContent).toBe('');
     });
+  });
+
+  it('syncs search state when the URL q param changes externally', async () => {
+    mockClient.getAllRecipes.mockResolvedValue({ ok: true, data: mockRecipes });
+
+    function NavHelper() {
+      const navigate = useNavigate();
+      const location = useLocation();
+      return (
+        <>
+          <button type="button" onClick={() => navigate('/recipes?q=JUNIT')}>
+            Go JUnit
+          </button>
+          <div data-testid="location-search">{location.search}</div>
+        </>
+      );
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/recipes?q=AddCode']}>
+        <RecipeList />
+        <NavHelper />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('AddCodeOwner')).toBeDefined();
+    });
+    expect((screen.getByPlaceholderText('Search a recipe…') as HTMLInputElement).value).toBe('AddCode');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go JUnit' }));
+
+    await waitFor(() => {
+      expect((screen.getByPlaceholderText('Search a recipe…') as HTMLInputElement).value).toBe('JUNIT');
+    });
+    expect(screen.getByText('MigrateToJUnit5')).toBeDefined();
+    expect(screen.queryByText('AddCodeOwner')).toBeNull();
+    expect(screen.getByTestId('location-search').textContent).toBe('?q=JUNIT');
   });
 });

@@ -53,8 +53,14 @@ export default function PluginList() {
   const [searchParams, setSearchParams] = useSearchParams();
   const urlSearch = searchParams.get('q') ?? '';
   const [search, setSearchState] = useState(urlSearch);
+  const [prevUrlSearch, setPrevUrlSearch] = useState(urlSearch);
   const statusFilter = parseFilter(searchParams.get('status'));
   const sort = parseSort(searchParams.get('sort'));
+
+  if (urlSearch !== prevUrlSearch) {
+    setPrevUrlSearch(urlSearch);
+    if (urlSearch !== search) setSearchState(urlSearch);
+  }
 
   useEffect(() => {
     const rawQ = searchParams.get('q');
@@ -63,16 +69,10 @@ export default function PluginList() {
     const next = new URLSearchParams(searchParams);
     let changed = false;
 
-    if (search) {
-      if (rawQ !== search) {
-        next.set('q', search);
-        changed = true;
-      }
-    } else if (rawQ !== null) {
+    if (rawQ !== null && rawQ === '') {
       next.delete('q');
       changed = true;
     }
-
     if (rawStatus !== null && parseFilter(rawStatus) === 'all') {
       next.delete('status');
       changed = true;
@@ -83,10 +83,19 @@ export default function PluginList() {
     }
 
     if (changed) setSearchParams(next, { replace: true });
-  }, [search, searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams]);
 
   const setSearch = (value: string) => {
     setSearchState(value);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value) next.set('q', value);
+        else next.delete('q');
+        return next;
+      },
+      { replace: true }
+    );
   };
 
   const setStatusFilter = (value: FilterKey) => {
