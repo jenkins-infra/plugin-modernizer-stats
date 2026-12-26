@@ -70,8 +70,25 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 1
 
-      - name: Remove preview
+      - name: Check if gh-pages branch exists
         if: steps.verify.outputs.should-cleanup == 'true'
+        id: gh-pages-check
+        run: |
+          if git ls-remote --exit-code --heads origin "refs/heads/gh-pages" >/dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            status=$?
+            if [ "$status" -eq 2 ]; then
+              echo "::notice::Remote 'gh-pages' branch does not exist yet; skipping preview cleanup because no preview has been deployed."
+              echo "exists=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "::error::Failed to query remote 'gh-pages' branch (git ls-remote exit code: $status)."
+              exit "$status"
+            fi
+          fi
+
+      - name: Remove preview
+        if: steps.verify.outputs.should-cleanup == 'true' && steps.gh-pages-check.outputs.exists == 'true'
         uses: rossjrw/pr-preview-action@873417d2df72380da1f3978378fb58560bcde976 # v1.8.2
         with:
           preview-branch: gh-pages

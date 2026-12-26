@@ -252,6 +252,8 @@ async function runPrepareStep(options: HarnessOptions = {}) {
   const failures: string[] = [];
   const outputs: Record<string, string> = {};
   const infos: string[] = [];
+  let listWorkflowRunsForRepoCalls = 0;
+  let listWorkflowRunArtifactsCalls = 0;
 
   const core = {
     setFailed: (msg: string) => {
@@ -277,6 +279,7 @@ async function runPrepareStep(options: HarnessOptions = {}) {
         return branchPRs;
       }
       if (fn === github.rest.actions.listWorkflowRunsForRepo) {
+        listWorkflowRunsForRepoCalls++;
         const runs: Array<Record<string, unknown>> = [];
         if (ciRun) runs.push(ciRun);
         if (buildRun) runs.push(buildRun);
@@ -284,6 +287,7 @@ async function runPrepareStep(options: HarnessOptions = {}) {
         return runs;
       }
       if (fn === github.rest.actions.listWorkflowRunArtifacts) {
+        listWorkflowRunArtifactsCalls++;
         return artifacts;
       }
       throw new Error(`Unexpected paginate endpoint with params: ${JSON.stringify(params)}`);
@@ -326,7 +330,7 @@ async function runPrepareStep(options: HarnessOptions = {}) {
   const fn = new AsyncFunction('console', 'core', 'github', 'context', script);
   await fn({ log: () => {} }, core, github, context);
 
-  return { failures, outputs, infos };
+  return { failures, outputs, infos, listWorkflowRunsForRepoCalls, listWorkflowRunArtifactsCalls };
 }
 
 describe('P0 & P1 workflow security architecture', () => {
@@ -858,5 +862,219 @@ describe('pr-preview-deploy.yml trusted PR resolution and provenance validation'
       expect(downloadBadCtxRepo.failures).toHaveLength(1);
       expect(downloadBadCtxRepo.failures[0]).toContain('Invalid or missing context.payload.repository.id');
     }
+  });
+
+  it('safely skips stale builds when an otherwise matching open PR head has advanced to a newer SHA', async () => {
+    const newerSha = '1111111111111111111111111111111111111111';
+
+    // Same-repo PR: older Build PR Preview run arrives after PR #209 pushed newerSha
+    const staleSameRepoBuild = await runPrepareStep({
+      triggerWorkflowName: 'Build PR Preview',
+      commitPRs: [],
+      branchPRs: [{ number: 209 }],
+      prsByNumber: {
+        209: makePr({
+          head: {
+            ref: 'issue-87-pr',
+            sha: newerSha,
+            repo: { id: REPO_ID, full_name: 'jenkins-infra/plugin-modernizer-stats' },
+          },
+        }),
+      },
+    });
+    expect(staleSameRepoBuild.failures).toEqual([]);
+    expect(staleSameRepoBuild.outputs['should-deploy']).toBe('false');
+    expect(staleSameRepoBuild.infos.some((m) => m.includes('PR head SHA advanced') && m.includes(newerSha))).toBe(true);
+    expect(staleSameRepoBuild.listWorkflowRunsForRepoCalls).toBe(0);
+    expect(staleSameRepoBuild.listWorkflowRunArtifactsCalls).toBe(0);
+
+    // Same-repo PR triggered by CI where pull_requests[0].head.sha already reflects newerSha
+    const staleSameRepoCi = await runPrepareStep({
+      triggerWorkflowName: 'CI',
+      wrOverrides: {
+        pull_requests: [
+          makeSameRepoPrEntry({
+            head: {
+              ref: 'issue-87-pr',
+              sha: newerSha,
+              repo: { id: REPO_ID, url: 'https://api.github.com/repos/jenkins-infra/plugin-modernizer-stats' },
+            },
+          }),
+        ],
+      },
+      commitPRs: [{ number: 209 }],
+      branchPRs: [{ number: 209 }],
+      prsByNumber: {
+        209: makePr({
+          head: {
+            ref: 'issue-87-pr',
+            sha: newerSha,
+            repo: { id: REPO_ID, full_name: 'jenkins-infra/plugin-modernizer-stats' },
+          },
+        }),
+      },
+    });
+    expect(staleSameRepoCi.failures).toEqual([]);
+    expect(staleSameRepoCi.outputs['should-deploy']).toBe('false');
+    expect(staleSameRepoCi.infos.some((m) => m.includes('PR head SHA advanced'))).toBe(true);
+    expect(staleSameRepoCi.listWorkflowRunsForRepoCalls).toBe(0);
+    expect(staleSameRepoCi.listWorkflowRunArtifactsCalls).toBe(0);
+
+    // Fork PR stale build (pull_requests empty, discovered via Strategy 3 branch listing)
+    const forkRepo = {
+      id: 777777,
+      full_name: 'Saraswat-Deepika/plugin-modernizer-stats-preview-test',
+      owner: { login: 'Saraswat-Deepika' },
+    };
+    const staleFork = await runPrepareStep({
+      triggerWorkflowName: 'Build PR Preview',
+      buildRunOverrides: { head_repository: forkRepo, pull_requests: [] },
+      commitPRs: [],
+      branchPRs: [{ number: 209 }],
+      prsByNumber: {
+        209: makePr({
+          head: {
+            ref: 'issue-87-pr',
+            sha: newerSha,
+            repo: { id: 777777, full_name: 'Saraswat-Deepika/plugin-modernizer-stats-preview-test' },
+          },
+        }),
+      },
+    });
+    expect(staleFork.failures).toEqual([]);
+    expect(staleFork.outputs['should-deploy']).toBe('false');
+    expect(staleFork.infos.some((m) => m.includes('PR head SHA advanced'))).toBe(true);
+    expect(staleFork.listWorkflowRunsForRepoCalls).toBe(0);
+    expect(staleFork.listWorkflowRunArtifactsCalls).toBe(0);
+  });
+
+  it('continues enforcing full provenance, missing PR fail-closed, and ambiguity checks alongside stale handling', async () => {
+    const newerSha = '1111111111111111111111111111111111111111';
+    const unrelatedSha = '2222222222222222222222222222222222222222';
+
+    // Normal current-head matching PR still runs full provenance + artifact validation
+    const currentPr = await runPrepareStep({ triggerWorkflowName: 'Build PR Preview' });
+    expect(currentPr.failures).toEqual([]);
+    expect(currentPr.outputs['should-deploy']).toBe('true');
+    expect(currentPr.listWorkflowRunsForRepoCalls).toBe(1);
+    expect(currentPr.listWorkflowRunArtifactsCalls).toBe(1);
+
+    // Genuinely missing PR still fails closed
+    const missingPr = await runPrepareStep({
+      wrOverrides: { pull_requests: [] },
+      commitPRs: [],
+      branchPRs: [],
+    });
+    expect(missingPr.failures).toHaveLength(1);
+    expect(missingPr.failures[0]).toContain('Could not find an open PR matching head SHA');
+
+    // Different branch does NOT match stale identity and fails closed
+    const differentBranch = await runPrepareStep({
+      wrOverrides: { pull_requests: [] },
+      commitPRs: [],
+      branchPRs: [{ number: 209 }],
+      prsByNumber: {
+        209: makePr({
+          head: {
+            ref: 'different-branch',
+            sha: newerSha,
+            repo: { id: REPO_ID, full_name: 'jenkins-infra/plugin-modernizer-stats' },
+          },
+        }),
+      },
+    });
+    expect(differentBranch.failures).toHaveLength(1);
+    expect(differentBranch.failures[0]).toContain('Could not find an open PR matching head SHA');
+
+    // Stale candidate cannot bypass unrelated SHA in wr.pull_requests or mismatched head_repository.id
+    const staleWithBadWrSha = await runPrepareStep({
+      wrOverrides: {
+        pull_requests: [
+          makeSameRepoPrEntry({
+            head: {
+              ref: 'issue-87-pr',
+              sha: unrelatedSha,
+              repo: { id: REPO_ID, url: 'https://api.github.com/repos/jenkins-infra/plugin-modernizer-stats' },
+            },
+          }),
+        ],
+      },
+      commitPRs: [],
+      branchPRs: [{ number: 209 }],
+      prsByNumber: {
+        209: makePr({
+          head: {
+            ref: 'issue-87-pr',
+            sha: newerSha,
+            repo: { id: REPO_ID, full_name: 'jenkins-infra/plugin-modernizer-stats' },
+          },
+        }),
+      },
+    });
+    expect(staleWithBadWrSha.failures).toHaveLength(1);
+    expect(staleWithBadWrSha.failures[0]).toContain('pull_requests[0] mismatch');
+
+    const forkRepo = {
+      id: 777777,
+      full_name: 'Saraswat-Deepika/plugin-modernizer-stats-preview-test',
+      owner: { login: 'Saraswat-Deepika' },
+    };
+    const staleWithRepoIdMismatch = await runPrepareStep({
+      buildRunOverrides: { head_repository: forkRepo, pull_requests: [] },
+      commitPRs: [],
+      branchPRs: [{ number: 209 }],
+      prsByNumber: {
+        209: makePr({
+          head: {
+            ref: 'issue-87-pr',
+            sha: newerSha,
+            repo: { id: 888888, full_name: 'Saraswat-Deepika/plugin-modernizer-stats-preview-test' },
+          },
+        }),
+      },
+    });
+    expect(staleWithRepoIdMismatch.failures).toHaveLength(1);
+    expect(staleWithRepoIdMismatch.failures[0]).toContain('head repository ID');
+
+    // Ambiguous open PR (one at headSha + second stale on exact same head repo/branch) fails closed
+    const ambiguousWithStale = await runPrepareStep({
+      prsByNumber: {
+        209: makePr({ number: 209 }),
+        210: makePr({
+          number: 210,
+          head: {
+            ref: 'issue-87-pr',
+            sha: newerSha,
+            repo: { id: REPO_ID, full_name: 'jenkins-infra/plugin-modernizer-stats' },
+          },
+        }),
+      },
+      commitPRs: [{ number: 209 }],
+      branchPRs: [{ number: 209 }, { number: 210 }],
+    });
+    expect(ambiguousWithStale.failures).toHaveLength(1);
+    expect(ambiguousWithStale.failures[0]).toContain('Ambiguous match');
+
+    // Unrelated-SHA PR targeting a non-default base branch does not trigger nonDefaultBaseMatches
+    const nonDefaultUnrelatedSha = await runPrepareStep({
+      wrOverrides: { pull_requests: [] },
+      commitPRs: [],
+      branchPRs: [{ number: 209 }],
+      prsByNumber: {
+        209: makePr({
+          base: {
+            ref: 'feature-base',
+            repo: { id: REPO_ID, full_name: 'jenkins-infra/plugin-modernizer-stats' },
+          },
+          head: {
+            ref: 'issue-87-pr',
+            sha: unrelatedSha,
+            repo: { id: REPO_ID, full_name: 'jenkins-infra/plugin-modernizer-stats' },
+          },
+        }),
+      },
+    });
+    expect(nonDefaultUnrelatedSha.failures).toHaveLength(1);
+    expect(nonDefaultUnrelatedSha.failures[0]).toContain('Could not find an open PR matching head SHA');
   });
 });

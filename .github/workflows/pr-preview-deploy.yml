@@ -170,6 +170,7 @@ jobs:
             }
 
             const openCandidateMap = new Map();
+            const staleOpenCandidateMap = new Map();
             const closedMatches = new Set();
             const nonDefaultBaseMatches = new Set();
             const inspectedNums = new Set();
@@ -192,15 +193,20 @@ jobs:
 
                 if (
                   baseRepoFullName === expectedRepo &&
-                  prHeadSha === headSha &&
                   prHeadRepo === headRepoFullName &&
                   prHeadRef === headBranch
                 ) {
                   if (baseRef !== expectedBaseBranch) {
-                    nonDefaultBaseMatches.add(num);
+                    if (prHeadSha === headSha) {
+                      nonDefaultBaseMatches.add(num);
+                    }
                   } else if (pr.state === 'open') {
-                    openCandidateMap.set(num, pr);
-                  } else {
+                    if (prHeadSha === headSha) {
+                      openCandidateMap.set(num, pr);
+                    } else {
+                      staleOpenCandidateMap.set(num, pr);
+                    }
+                  } else if (prHeadSha === headSha) {
                     closedMatches.add(num);
                   }
                 }
@@ -268,13 +274,107 @@ jobs:
               return;
             }
 
-            if (openCandidateMap.size > 1) {
-              const matched = Array.from(openCandidateMap.keys()).map(n => `#${n}`).join(', ');
-              core.setFailed(`Ambiguous match: multiple open PRs (${matched}) match head SHA ${headSha}.`);
+            function verifyRunRepoAndPullRequests(run, runLabel, targetPr, allowedPrShas) {
+              const targetPrNumber = targetPr.number;
+              const runHeadRepo = run.head_repository && run.head_repository.full_name;
+              const runHeadRepoId = run.head_repository && run.head_repository.id;
+              if (!Number.isSafeInteger(runHeadRepoId) || runHeadRepoId <= 0) {
+                return `${runLabel} workflow run ${run.id} has missing or invalid head_repository.id: '${runHeadRepoId}'.`;
+              }
+              const prHeadRepoId = targetPr.head && targetPr.head.repo && targetPr.head.repo.id;
+              if (!Number.isSafeInteger(prHeadRepoId) || prHeadRepoId <= 0) {
+                return `PR #${targetPrNumber} has missing or invalid head.repo.id: '${prHeadRepoId}'.`;
+              }
+              if (runHeadRepoId !== prHeadRepoId) {
+                return `PR #${targetPrNumber} head repository ID (${prHeadRepoId}) does not match ${runLabel} run head_repository ID (${runHeadRepoId}).`;
+              }
+
+              if (!Array.isArray(run.pull_requests)) {
+                return `${runLabel} workflow run ${run.id} returned invalid pull_requests field.`;
+              }
+
+              if (run.pull_requests.length > 1) {
+                return `${runLabel} workflow run ${run.id} has ambiguous pull_requests entries (${run.pull_requests.length}).`;
+              }
+
+              if (run.pull_requests.length === 0) {
+                if (runHeadRepo === expectedRepo) {
+                  return `${runLabel} workflow run ${run.id} for same-repo PR is missing an associated pull_requests entry.`;
+                }
+                console.log(
+                  `${runLabel} workflow run ${run.id} has empty pull_requests (expected for fork PR from '${runHeadRepo}').`
+                );
+                return null;
+              }
+
+              const runPr = run.pull_requests[0];
+              const runPrHeadSha = (runPr && runPr.head && runPr.head.sha ? runPr.head.sha : '').toLowerCase();
+              const runPrHeadBranch = runPr && runPr.head && runPr.head.ref;
+              const runPrHeadRepoObj = runPr && runPr.head && runPr.head.repo;
+              const runPrHeadRepo = resolveRepoFullName(runPrHeadRepoObj);
+              const runPrBaseRepoObj = runPr && runPr.base && runPr.base.repo;
+              const runPrBaseRepo = resolveRepoFullName(runPrBaseRepoObj);
+              const runPrBaseRef = runPr && runPr.base && runPr.base.ref;
+              const runPrHeadRepoId = runPrHeadRepoObj && runPrHeadRepoObj.id;
+
+              if (
+                !runPr ||
+                runPr.number !== targetPrNumber ||
+                !allowedPrShas.includes(runPrHeadSha) ||
+                runPrHeadBranch !== headBranch ||
+                !runPrHeadRepo ||
+                runPrHeadRepo !== headRepoFullName ||
+                (runPrBaseRepoObj && runPrBaseRepo !== expectedRepo) ||
+                (runPrBaseRef && runPrBaseRef !== expectedBaseBranch) ||
+                !Number.isSafeInteger(runPrHeadRepoId) ||
+                runPrHeadRepoId <= 0 ||
+                runPrHeadRepoId !== runHeadRepoId
+              ) {
+                return (
+                  `${runLabel} workflow run ${run.id} pull_requests[0] mismatch: number='${runPr && runPr.number}', ` +
+                  `sha='${runPrHeadSha}', branch='${runPrHeadBranch}', headRepo='${runPrHeadRepo}', baseRepo='${runPrBaseRepo}'.`
+                );
+              }
+
+              return null;
+            }
+
+            const totalOpenMatches = openCandidateMap.size + staleOpenCandidateMap.size;
+            if (totalOpenMatches > 1) {
+              const matched = [
+                ...Array.from(openCandidateMap.keys()),
+                ...Array.from(staleOpenCandidateMap.keys()),
+              ]
+                .map(n => `#${n}`)
+                .join(', ');
+              core.setFailed(`Ambiguous match: multiple open PRs (${matched}) match head '${headRepoFullName}:${headBranch}'.`);
               return;
             }
 
             if (openCandidateMap.size === 0) {
+              if (staleOpenCandidateMap.size === 1) {
+                const stalePr = Array.from(staleOpenCandidateMap.values())[0];
+                const stalePrNumber = stalePr.number;
+                const liveHeadSha = (stalePr.head && stalePr.head.sha ? stalePr.head.sha : '').toLowerCase();
+                if (!/^[0-9a-f]{40}$/.test(liveHeadSha) || liveHeadSha === headSha) {
+                  core.setFailed(
+                    `Stale candidate PR #${stalePrNumber} has missing or invalid current head SHA '${liveHeadSha}'.`
+                  );
+                  return;
+                }
+
+                const staleErr = verifyRunRepoAndPullRequests(wr, triggeringRole, stalePr, [headSha, liveHeadSha]);
+                if (staleErr) {
+                  core.setFailed(staleErr);
+                  return;
+                }
+
+                core.info(
+                  `Stale preview build for PR #${stalePrNumber}: PR head SHA advanced from ${headSha} to ${liveHeadSha}. Skipping deploy safely.`
+                );
+                core.setOutput('should-deploy', 'false');
+                return;
+              }
               if (closedMatches.size > 0) {
                 const closedList = Array.from(closedMatches).map(n => `#${n}`).join(', ');
                 core.info(`Matching PR (${closedList}) is no longer open. Skipping deploy safely.`);
@@ -330,65 +430,7 @@ jobs:
                 );
               }
 
-              const runHeadRepoId = run.head_repository && run.head_repository.id;
-              if (!Number.isSafeInteger(runHeadRepoId) || runHeadRepoId <= 0) {
-                return `${expectedName} workflow run ${run.id} has missing or invalid head_repository.id: '${runHeadRepoId}'.`;
-              }
-              const prHeadRepoId = pr.head && pr.head.repo && pr.head.repo.id;
-              if (!Number.isSafeInteger(prHeadRepoId) || prHeadRepoId <= 0) {
-                return `PR #${prNumber} has missing or invalid head.repo.id: '${prHeadRepoId}'.`;
-              }
-              if (runHeadRepoId !== prHeadRepoId) {
-                return `PR #${prNumber} head repository ID (${prHeadRepoId}) does not match ${expectedName} run head_repository ID (${runHeadRepoId}).`;
-              }
-
-              if (!Array.isArray(run.pull_requests)) {
-                return `${expectedName} workflow run ${run.id} returned invalid pull_requests field.`;
-              }
-
-              if (run.pull_requests.length > 1) {
-                return `${expectedName} workflow run ${run.id} has ambiguous pull_requests entries (${run.pull_requests.length}).`;
-              }
-
-              if (run.pull_requests.length === 0) {
-                if (runHeadRepo === expectedRepo) {
-                  return `${expectedName} workflow run ${run.id} for same-repo PR is missing an associated pull_requests entry.`;
-                }
-                console.log(
-                  `${expectedName} workflow run ${run.id} has empty pull_requests (expected for fork PR from '${runHeadRepo}').`
-                );
-              } else {
-                const runPr = run.pull_requests[0];
-                const runPrHeadSha = (runPr && runPr.head && runPr.head.sha ? runPr.head.sha : '').toLowerCase();
-                const runPrHeadBranch = runPr && runPr.head && runPr.head.ref;
-                const runPrHeadRepoObj = runPr && runPr.head && runPr.head.repo;
-                const runPrHeadRepo = resolveRepoFullName(runPrHeadRepoObj);
-                const runPrBaseRepoObj = runPr && runPr.base && runPr.base.repo;
-                const runPrBaseRepo = resolveRepoFullName(runPrBaseRepoObj);
-                const runPrBaseRef = runPr && runPr.base && runPr.base.ref;
-                const runPrHeadRepoId = runPrHeadRepoObj && runPrHeadRepoObj.id;
-
-                if (
-                  !runPr ||
-                  runPr.number !== prNumber ||
-                  runPrHeadSha !== headSha ||
-                  runPrHeadBranch !== headBranch ||
-                  !runPrHeadRepo ||
-                  runPrHeadRepo !== headRepoFullName ||
-                  (runPrBaseRepoObj && runPrBaseRepo !== expectedRepo) ||
-                  (runPrBaseRef && runPrBaseRef !== expectedBaseBranch) ||
-                  !Number.isSafeInteger(runPrHeadRepoId) ||
-                  runPrHeadRepoId <= 0 ||
-                  runPrHeadRepoId !== runHeadRepoId
-                ) {
-                  return (
-                    `${expectedName} workflow run ${run.id} pull_requests[0] mismatch: number='${runPr && runPr.number}', ` +
-                    `sha='${runPrHeadSha}', branch='${runPrHeadBranch}', headRepo='${runPrHeadRepo}', baseRepo='${runPrBaseRepo}'.`
-                  );
-                }
-              }
-
-              return null;
+              return verifyRunRepoAndPullRequests(run, expectedName, pr, [headSha]);
             }
 
             const wrErr = verifyRunProvenance(wr, triggeringRole);
