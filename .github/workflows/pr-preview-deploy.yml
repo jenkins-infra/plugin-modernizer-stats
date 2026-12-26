@@ -1,0 +1,856 @@
+name: Deploy PR Preview
+
+on:
+  workflow_run:
+    workflows: ['Build PR Preview', 'CI']
+    types:
+      - completed
+
+permissions: {}
+
+jobs:
+  # ──────────────────────────────────────────────────────────────────
+  # JOB 1: Trusted PR resolver, CI verifier & artifact provenance check
+  # Never checks out PR code or reads PR-generated metadata artifacts.
+  # Resolves PR identity strictly from GitHub event data and REST API,
+  # confirms both Build PR Preview and CI succeeded for the exact SHA,
+  # and verifies the pr-preview-build artifact ID and producer run ID.
+  # ──────────────────────────────────────────────────────────────────
+  prepare:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      pull-requests: read
+    outputs:
+      should-deploy: ${{ steps.verify.outputs.should-deploy }}
+      pr-number: ${{ steps.verify.outputs.pr-number }}
+      pr-head-sha: ${{ steps.verify.outputs.pr-head-sha }}
+      pr-head-repo: ${{ steps.verify.outputs.pr-head-repo }}
+      pr-head-branch: ${{ steps.verify.outputs.pr-head-branch }}
+      build-artifact-id: ${{ steps.verify.outputs.build-artifact-id }}
+      producer-run-id: ${{ steps.verify.outputs.producer-run-id }}
+    steps:
+      - name: Resolve PR identity and verify CI and build artifact provenance
+        id: verify
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const wr = context.payload.workflow_run;
+            const expectedRepo = `${context.repo.owner}/${context.repo.repo}`;
+            const expectedBaseBranch = (context.payload.repository && context.payload.repository.default_branch) || 'main';
+
+            const TRUSTED_WORKFLOW_PATHS = {
+              CI: '.github/workflows/ci.yml',
+              'Build PR Preview': '.github/workflows/pr-preview-build.yml',
+            };
+
+            if (!wr || !Number.isSafeInteger(wr.id) || wr.id <= 0) {
+              core.setFailed('Missing or invalid workflow_run payload.');
+              return;
+            }
+            if (!Number.isSafeInteger(wr.workflow_id) || wr.workflow_id <= 0) {
+              core.setFailed(`Triggering workflow_run ${wr.id} is missing a valid workflow_id: '${wr.workflow_id}'.`);
+              return;
+            }
+            if (wr.event !== 'pull_request') {
+              core.setFailed(`Unexpected triggering workflow event '${wr.event}', expected 'pull_request'.`);
+              return;
+            }
+            if (wr.conclusion !== 'success') {
+              core.setFailed(`Unexpected triggering workflow conclusion '${wr.conclusion}', expected 'success'.`);
+              return;
+            }
+
+            const wrRepo = wr.repository && wr.repository.full_name;
+            if (!wrRepo || wrRepo !== expectedRepo) {
+              core.setFailed(`Unexpected workflow_run repository '${wrRepo || 'undefined'}', expected '${expectedRepo}'.`);
+              return;
+            }
+
+            // Resolve trusted workflow IDs strictly by exact workflow file path on the base repository
+            let repoWorkflows;
+            try {
+              repoWorkflows = await github.paginate(
+                github.rest.actions.listRepoWorkflows,
+                {
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  per_page: 100,
+                }
+              );
+            } catch (err) {
+              core.setFailed(`Failed to enumerate repository workflows: ${err.message}`);
+              return;
+            }
+
+            const trustedWorkflows = {};
+            for (const [roleName, expectedPath] of Object.entries(TRUSTED_WORKFLOW_PATHS)) {
+              const matches = repoWorkflows.filter(w => w.path === expectedPath);
+              if (matches.length !== 1) {
+                core.setFailed(
+                  `Expected exactly 1 registered workflow at '${expectedPath}' for '${roleName}', found ${matches.length}.`
+                );
+                return;
+              }
+              const wf = matches[0];
+              if (!Number.isSafeInteger(wf.id) || wf.id <= 0 || wf.state !== 'active') {
+                core.setFailed(
+                  `Trusted workflow '${expectedPath}' is invalid or inactive (id='${wf.id}', state='${wf.state}').`
+                );
+                return;
+              }
+              if (wf.name !== roleName) {
+                core.setFailed(
+                  `Trusted workflow '${expectedPath}' has unexpected name '${wf.name}', expected '${roleName}'.`
+                );
+                return;
+              }
+              trustedWorkflows[roleName] = wf;
+            }
+
+            if (trustedWorkflows['CI'].id === trustedWorkflows['Build PR Preview'].id) {
+              core.setFailed('Resolved identical workflow IDs for CI and Build PR Preview.');
+              return;
+            }
+
+            let triggeringRole = '';
+            if (wr.workflow_id === trustedWorkflows['Build PR Preview'].id) {
+              triggeringRole = 'Build PR Preview';
+            } else if (wr.workflow_id === trustedWorkflows['CI'].id) {
+              triggeringRole = 'CI';
+            } else {
+              core.setFailed(
+                `Untrusted triggering workflow_run ${wr.id}: workflow_id=${wr.workflow_id} (name='${wr.name}', path='${wr.path || 'unknown'}') does not match trusted CI or Build PR Preview workflow IDs.`
+              );
+              return;
+            }
+
+            const expectedTriggerWf = trustedWorkflows[triggeringRole];
+            if (wr.name !== triggeringRole || (wr.path && wr.path !== expectedTriggerWf.path)) {
+              core.setFailed(
+                `Triggering workflow_run ${wr.id} metadata mismatch: name='${wr.name}', path='${wr.path || 'unknown'}', expected '${triggeringRole}' at '${expectedTriggerWf.path}'.`
+              );
+              return;
+            }
+            if (
+              context.payload.workflow &&
+              ((Number.isSafeInteger(context.payload.workflow.id) && context.payload.workflow.id !== expectedTriggerWf.id) ||
+                (context.payload.workflow.path && context.payload.workflow.path !== expectedTriggerWf.path))
+            ) {
+              core.setFailed(
+                `Triggering event workflow mismatch: id=${context.payload.workflow.id}, path='${context.payload.workflow.path}', expected id=${expectedTriggerWf.id}, path='${expectedTriggerWf.path}'.`
+              );
+              return;
+            }
+
+            const headSha = (wr.head_sha || '').toLowerCase();
+            const headBranch = wr.head_branch || '';
+            const headRepo = wr.head_repository;
+            const headRepoFullName = (headRepo && headRepo.full_name) || '';
+            const headRepoOwner = (headRepo && headRepo.owner && headRepo.owner.login) || '';
+
+            if (!/^[0-9a-f]{40}$/.test(headSha) || !headBranch || !headRepo || !headRepoFullName || !headRepoOwner) {
+              core.setFailed(
+                `Incomplete workflow_run event data: sha='${headSha || 'missing'}', branch='${headBranch || 'missing'}', headRepo='${headRepoFullName || 'missing'}', owner='${headRepoOwner || 'missing'}'.`
+              );
+              return;
+            }
+
+            function resolveRepoFullName(repoObj) {
+              if (!repoObj || typeof repoObj !== 'object') return '';
+              const byFullName = typeof repoObj.full_name === 'string' ? repoObj.full_name : '';
+              let byUrl = '';
+              if (typeof repoObj.url === 'string' && repoObj.url) {
+                const match = repoObj.url.match(/\/repos\/([^/]+\/[^/]+)\/?$/);
+                if (match) byUrl = match[1];
+              }
+              if (byFullName && byUrl && byFullName !== byUrl) return '';
+              return byFullName || byUrl;
+            }
+
+            const openCandidateMap = new Map();
+            const staleOpenCandidateMap = new Map();
+            const closedMatches = new Set();
+            const nonDefaultBaseMatches = new Set();
+            const inspectedNums = new Set();
+            let candidateError = null;
+
+            async function checkAndAddCandidate(num) {
+              if (!Number.isSafeInteger(num) || num <= 0 || inspectedNums.has(num) || candidateError) return;
+              inspectedNums.add(num);
+              try {
+                const { data: pr } = await github.rest.pulls.get({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  pull_number: num,
+                });
+                const baseRepoFullName = pr.base && pr.base.repo && pr.base.repo.full_name;
+                const baseRef = pr.base && pr.base.ref;
+                const prHeadSha = (pr.head && pr.head.sha ? pr.head.sha : '').toLowerCase();
+                const prHeadRepo = pr.head && pr.head.repo && pr.head.repo.full_name;
+                const prHeadRef = pr.head && pr.head.ref;
+
+                if (
+                  baseRepoFullName === expectedRepo &&
+                  prHeadRepo === headRepoFullName &&
+                  prHeadRef === headBranch
+                ) {
+                  if (baseRef !== expectedBaseBranch) {
+                    if (prHeadSha === headSha) {
+                      nonDefaultBaseMatches.add(num);
+                    }
+                  } else if (pr.state === 'open') {
+                    if (prHeadSha === headSha) {
+                      openCandidateMap.set(num, pr);
+                    } else {
+                      staleOpenCandidateMap.set(num, pr);
+                    }
+                  } else if (prHeadSha === headSha) {
+                    closedMatches.add(num);
+                  }
+                }
+              } catch (e) {
+                candidateError = `Failed to verify candidate PR #${num}: ${e.message}`;
+              }
+            }
+
+            // Strategy 1: workflow_run.pull_requests (populated for same-repo PRs)
+            if (Array.isArray(wr.pull_requests)) {
+              for (const p of wr.pull_requests) {
+                await checkAndAddCandidate(p.number);
+                if (candidateError) {
+                  core.setFailed(`Incomplete candidate evaluation: ${candidateError}`);
+                  return;
+                }
+              }
+            }
+
+            // Strategy 2: commit SHA association (works for same-repo AND fork PRs)
+            try {
+              const commitPRs = await github.paginate(
+                github.rest.repos.listPullRequestsAssociatedWithCommit,
+                {
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  commit_sha: headSha,
+                  per_page: 100,
+                }
+              );
+              for (const p of commitPRs) {
+                await checkAndAddCandidate(p.number);
+                if (candidateError) {
+                  core.setFailed(`Incomplete candidate evaluation: ${candidateError}`);
+                  return;
+                }
+              }
+            } catch (e) {
+              core.setFailed(`Failed to enumerate PRs associated with commit SHA ${headSha}: ${e.message}`);
+              return;
+            }
+
+            // Strategy 3: search open PRs by head "owner:branch" to catch ambiguity
+            try {
+              const headParam = `${headRepoOwner}:${headBranch}`;
+              const branchPRs = await github.paginate(
+                github.rest.pulls.list,
+                {
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  head: headParam,
+                  state: 'open',
+                  per_page: 100,
+                }
+              );
+              for (const p of branchPRs) {
+                await checkAndAddCandidate(p.number);
+                if (candidateError) {
+                  core.setFailed(`Incomplete candidate evaluation: ${candidateError}`);
+                  return;
+                }
+              }
+            } catch (e) {
+              core.setFailed(`Failed to enumerate candidate PRs with head '${headRepoOwner}:${headBranch}': ${e.message}`);
+              return;
+            }
+
+            function verifyRunRepoAndPullRequests(run, runLabel, targetPr, allowedPrShas) {
+              const targetPrNumber = targetPr.number;
+              const runHeadRepo = run.head_repository && run.head_repository.full_name;
+              const runHeadRepoId = run.head_repository && run.head_repository.id;
+              if (!Number.isSafeInteger(runHeadRepoId) || runHeadRepoId <= 0) {
+                return `${runLabel} workflow run ${run.id} has missing or invalid head_repository.id: '${runHeadRepoId}'.`;
+              }
+              const prHeadRepoId = targetPr.head && targetPr.head.repo && targetPr.head.repo.id;
+              if (!Number.isSafeInteger(prHeadRepoId) || prHeadRepoId <= 0) {
+                return `PR #${targetPrNumber} has missing or invalid head.repo.id: '${prHeadRepoId}'.`;
+              }
+              if (runHeadRepoId !== prHeadRepoId) {
+                return `PR #${targetPrNumber} head repository ID (${prHeadRepoId}) does not match ${runLabel} run head_repository ID (${runHeadRepoId}).`;
+              }
+
+              if (!Array.isArray(run.pull_requests)) {
+                return `${runLabel} workflow run ${run.id} returned invalid pull_requests field.`;
+              }
+
+              if (run.pull_requests.length > 1) {
+                return `${runLabel} workflow run ${run.id} has ambiguous pull_requests entries (${run.pull_requests.length}).`;
+              }
+
+              if (run.pull_requests.length === 0) {
+                if (runHeadRepo === expectedRepo) {
+                  return `${runLabel} workflow run ${run.id} for same-repo PR is missing an associated pull_requests entry.`;
+                }
+                console.log(
+                  `${runLabel} workflow run ${run.id} has empty pull_requests (expected for fork PR from '${runHeadRepo}').`
+                );
+                return null;
+              }
+
+              const runPr = run.pull_requests[0];
+              const runPrHeadSha = (runPr && runPr.head && runPr.head.sha ? runPr.head.sha : '').toLowerCase();
+              const runPrHeadBranch = runPr && runPr.head && runPr.head.ref;
+              const runPrHeadRepoObj = runPr && runPr.head && runPr.head.repo;
+              const runPrHeadRepo = resolveRepoFullName(runPrHeadRepoObj);
+              const runPrBaseRepoObj = runPr && runPr.base && runPr.base.repo;
+              const runPrBaseRepo = resolveRepoFullName(runPrBaseRepoObj);
+              const runPrBaseRef = runPr && runPr.base && runPr.base.ref;
+              const runPrHeadRepoId = runPrHeadRepoObj && runPrHeadRepoObj.id;
+
+              if (
+                !runPr ||
+                runPr.number !== targetPrNumber ||
+                !allowedPrShas.includes(runPrHeadSha) ||
+                runPrHeadBranch !== headBranch ||
+                !runPrHeadRepo ||
+                runPrHeadRepo !== headRepoFullName ||
+                (runPrBaseRepoObj && runPrBaseRepo !== expectedRepo) ||
+                (runPrBaseRef && runPrBaseRef !== expectedBaseBranch) ||
+                !Number.isSafeInteger(runPrHeadRepoId) ||
+                runPrHeadRepoId <= 0 ||
+                runPrHeadRepoId !== runHeadRepoId
+              ) {
+                return (
+                  `${runLabel} workflow run ${run.id} pull_requests[0] mismatch: number='${runPr && runPr.number}', ` +
+                  `sha='${runPrHeadSha}', branch='${runPrHeadBranch}', headRepo='${runPrHeadRepo}', baseRepo='${runPrBaseRepo}'.`
+                );
+              }
+
+              return null;
+            }
+
+            const totalOpenMatches = openCandidateMap.size + staleOpenCandidateMap.size;
+            if (totalOpenMatches > 1) {
+              const matched = [
+                ...Array.from(openCandidateMap.keys()),
+                ...Array.from(staleOpenCandidateMap.keys()),
+              ]
+                .map(n => `#${n}`)
+                .join(', ');
+              core.setFailed(`Ambiguous match: multiple open PRs (${matched}) match head '${headRepoFullName}:${headBranch}'.`);
+              return;
+            }
+
+            if (openCandidateMap.size === 0) {
+              if (staleOpenCandidateMap.size === 1) {
+                const stalePr = Array.from(staleOpenCandidateMap.values())[0];
+                const stalePrNumber = stalePr.number;
+                const liveHeadSha = (stalePr.head && stalePr.head.sha ? stalePr.head.sha : '').toLowerCase();
+                if (!/^[0-9a-f]{40}$/.test(liveHeadSha) || liveHeadSha === headSha) {
+                  core.setFailed(
+                    `Stale candidate PR #${stalePrNumber} has missing or invalid current head SHA '${liveHeadSha}'.`
+                  );
+                  return;
+                }
+
+                const staleErr = verifyRunRepoAndPullRequests(wr, triggeringRole, stalePr, [headSha, liveHeadSha]);
+                if (staleErr) {
+                  core.setFailed(staleErr);
+                  return;
+                }
+
+                core.info(
+                  `Stale preview build for PR #${stalePrNumber}: PR head SHA advanced from ${headSha} to ${liveHeadSha}. Skipping deploy safely.`
+                );
+                core.setOutput('should-deploy', 'false');
+                return;
+              }
+              if (closedMatches.size > 0) {
+                const closedList = Array.from(closedMatches).map(n => `#${n}`).join(', ');
+                core.info(`Matching PR (${closedList}) is no longer open. Skipping deploy safely.`);
+                core.setOutput('should-deploy', 'false');
+                return;
+              }
+              if (nonDefaultBaseMatches.size > 0) {
+                const nonDefaultList = Array.from(nonDefaultBaseMatches).map(n => `#${n}`).join(', ');
+                core.setFailed(`PR (${nonDefaultList}) does not target '${expectedBaseBranch}'.`);
+                return;
+              }
+              core.setFailed(
+                `Could not find an open PR matching head SHA ${headSha}, head repo ${headRepoFullName}, branch ${headBranch}, and base '${expectedBaseBranch}'.`
+              );
+              return;
+            }
+
+            const pr = Array.from(openCandidateMap.values())[0];
+            const prNumber = pr.number;
+
+            function verifyRunProvenance(run, expectedName) {
+              const expectedWf = trustedWorkflows[expectedName];
+              if (!expectedWf) {
+                return `Unknown workflow role '${expectedName}'.`;
+              }
+              if (!Number.isSafeInteger(run.workflow_id) || run.workflow_id !== expectedWf.id) {
+                return (
+                  `${expectedName} workflow run ${run.id} workflow_id mismatch: got '${run.workflow_id}', ` +
+                  `expected '${expectedWf.id}' (${expectedWf.path}).`
+                );
+              }
+              if (run.path && run.path !== expectedWf.path) {
+                return (
+                  `${expectedName} workflow run ${run.id} path mismatch: got '${run.path}', ` +
+                  `expected '${expectedWf.path}'.`
+                );
+              }
+              const runRepo = run.repository && run.repository.full_name;
+              const runHeadRepo = run.head_repository && run.head_repository.full_name;
+              const runHeadSha = (run.head_sha || '').toLowerCase();
+              if (
+                run.name !== expectedName ||
+                run.event !== 'pull_request' ||
+                run.conclusion !== 'success' ||
+                runRepo !== expectedRepo ||
+                runHeadSha !== headSha ||
+                run.head_branch !== headBranch ||
+                runHeadRepo !== headRepoFullName
+              ) {
+                return (
+                  `${expectedName} workflow run ${run.id} mismatch: name='${run.name}', event='${run.event}', ` +
+                  `conclusion='${run.conclusion}', repo='${runRepo}', sha='${runHeadSha}', branch='${run.head_branch}', headRepo='${runHeadRepo}'.`
+                );
+              }
+
+              return verifyRunRepoAndPullRequests(run, expectedName, pr, [headSha]);
+            }
+
+            const wrErr = verifyRunProvenance(wr, triggeringRole);
+            if (wrErr) {
+              core.setFailed(wrErr);
+              return;
+            }
+
+            let runsForSha;
+            try {
+              runsForSha = await github.paginate(
+                github.rest.actions.listWorkflowRunsForRepo,
+                {
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  head_sha: headSha,
+                  event: 'pull_request',
+                  per_page: 100,
+                }
+              );
+            } catch (err) {
+              core.setFailed(`Failed to list workflow runs for head SHA ${headSha}: ${err.message}`);
+              return;
+            }
+
+            function selectLatestMatchingRun(workflowName) {
+              if (triggeringRole === workflowName) {
+                return { status: 'ready', run: wr };
+              }
+              const expectedWf = trustedWorkflows[workflowName];
+              const matches = runsForSha
+                .filter(
+                  r =>
+                    Number.isSafeInteger(r.workflow_id) &&
+                    r.workflow_id === expectedWf.id &&
+                    r.name === workflowName &&
+                    (!r.path || r.path === expectedWf.path) &&
+                    r.event === 'pull_request' &&
+                    r.repository &&
+                    r.repository.full_name === expectedRepo &&
+                    (r.head_sha || '').toLowerCase() === headSha &&
+                    r.head_branch === headBranch &&
+                    r.head_repository &&
+                    r.head_repository.full_name === headRepoFullName
+                )
+                .sort((a, b) => b.id - a.id);
+
+              if (matches.length === 0) {
+                return { status: 'missing', reason: `No '${workflowName}' workflow run found yet for SHA ${headSha}.` };
+              }
+              const latest = matches[0];
+              if (latest.status !== 'completed') {
+                return { status: 'pending', reason: `'${workflowName}' run ${latest.id} is '${latest.status}'; waiting for completion.` };
+              }
+              if (latest.conclusion !== 'success') {
+                return { status: 'failed', reason: `'${workflowName}' run ${latest.id} concluded with '${latest.conclusion}'; skipping deploy.` };
+              }
+              return { status: 'ready', run: latest };
+            }
+
+            const ciResult = selectLatestMatchingRun('CI');
+            if (ciResult.status !== 'ready') {
+              core.info(ciResult.reason);
+              core.setOutput('should-deploy', 'false');
+              return;
+            }
+
+            const buildResult = selectLatestMatchingRun('Build PR Preview');
+            if (buildResult.status !== 'ready') {
+              core.info(buildResult.reason);
+              core.setOutput('should-deploy', 'false');
+              return;
+            }
+
+            const ciRun = ciResult.run;
+            const buildRun = buildResult.run;
+
+            const ciErr = verifyRunProvenance(ciRun, 'CI');
+            if (ciErr) {
+              core.setFailed(ciErr);
+              return;
+            }
+
+            const buildErr = verifyRunProvenance(buildRun, 'Build PR Preview');
+            if (buildErr) {
+              core.setFailed(buildErr);
+              return;
+            }
+
+            // Select and verify the build artifact from the verified Build PR Preview run only
+            let artifacts;
+            try {
+              artifacts = await github.paginate(
+                github.rest.actions.listWorkflowRunArtifacts,
+                {
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  run_id: buildRun.id,
+                  per_page: 100,
+                }
+              );
+            } catch (err) {
+              core.setFailed(`Failed to list artifacts for Build PR Preview run ${buildRun.id}: ${err.message}`);
+              return;
+            }
+
+            const buildMatches = artifacts.filter(a => a.name === 'pr-preview-build');
+            if (buildMatches.length !== 1) {
+              core.setFailed(
+                `Expected exactly 1 artifact named 'pr-preview-build' in run ${buildRun.id}, found ${buildMatches.length}.`
+              );
+              return;
+            }
+
+            const buildArt = buildMatches[0];
+            if (!Number.isSafeInteger(buildArt.id) || buildArt.id <= 0) {
+              core.setFailed(`Invalid artifact ID for 'pr-preview-build': ${buildArt.id}`);
+              return;
+            }
+            if (buildArt.expired) {
+              core.setFailed(`Artifact 'pr-preview-build' (id: ${buildArt.id}) is expired.`);
+              return;
+            }
+            if (!Number.isFinite(buildArt.size_in_bytes) || buildArt.size_in_bytes <= 0 || buildArt.size_in_bytes > 100 * 1024 * 1024) {
+              core.setFailed(`Artifact 'pr-preview-build' (id: ${buildArt.id}) has invalid size ${buildArt.size_in_bytes} bytes.`);
+              return;
+            }
+            if (!buildArt.workflow_run || buildArt.workflow_run.id !== buildRun.id) {
+              core.setFailed(
+                `Artifact 'pr-preview-build' (id: ${buildArt.id}) producer run mismatch: got ${buildArt.workflow_run && buildArt.workflow_run.id}, expected ${buildRun.id}.`
+              );
+              return;
+            }
+            const expectedRepoId = context.payload.repository && context.payload.repository.id;
+            if (!Number.isSafeInteger(expectedRepoId) || expectedRepoId <= 0) {
+              core.setFailed(`Invalid or missing context.payload.repository.id: '${expectedRepoId}'.`);
+              return;
+            }
+            const buildArtRepoId = buildArt.workflow_run && buildArt.workflow_run.repository_id;
+            if (!Number.isSafeInteger(buildArtRepoId) || buildArtRepoId <= 0) {
+              core.setFailed(
+                `Artifact 'pr-preview-build' (id: ${buildArt.id}) has missing or invalid workflow_run.repository_id: '${buildArtRepoId}'.`
+              );
+              return;
+            }
+            if (buildArtRepoId !== expectedRepoId) {
+              core.setFailed(
+                `Artifact 'pr-preview-build' (id: ${buildArt.id}) repository_id mismatch: got ${buildArtRepoId}, expected ${expectedRepoId}.`
+              );
+              return;
+            }
+
+            let shouldDeploy = 'true';
+            const liveHeadSha = (pr.head && pr.head.sha ? pr.head.sha : '').toLowerCase();
+            if (liveHeadSha !== headSha) {
+              core.info(
+                `Stale preview build: run SHA (${headSha}) does not match current PR head SHA (${liveHeadSha}). Skipping deploy safely.`
+              );
+              shouldDeploy = 'false';
+            }
+
+            core.setOutput('should-deploy', shouldDeploy);
+            core.setOutput('pr-number', String(prNumber));
+            core.setOutput('pr-head-sha', headSha);
+            core.setOutput('pr-head-repo', headRepoFullName);
+            core.setOutput('pr-head-branch', headBranch);
+            core.setOutput('build-artifact-id', String(buildArt.id));
+            core.setOutput('producer-run-id', String(buildRun.id));
+            console.log(
+              `Prepared PR #${prNumber}: should-deploy='${shouldDeploy}', ciRun=${ciRun.id}, buildRun=${buildRun.id}, artifact=${buildArt.id}`
+            );
+
+  # ──────────────────────────────────────────────────────────────────
+  # JOB 2: Serialized preview deployment (shared gh-pages concurrency group)
+  # Serializes ALL gh-pages writers (deploy.yml, pr-preview-deploy.yml,
+  # and pr-preview-cleanup.yml) with cancel-in-progress: false so no
+  # deployment or cleanup cancels another in-progress gh-pages write.
+  # Re-verifies PR state and head SHA immediately before deploying.
+  # ──────────────────────────────────────────────────────────────────
+  deploy-preview:
+    needs: prepare
+    if: needs.prepare.outputs.should-deploy == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: gh-pages
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - name: Verify PR state and head SHA before deployment
+        id: preflight
+        env:
+          EXPECTED_PR: ${{ needs.prepare.outputs.pr-number }}
+          EXPECTED_SHA: ${{ needs.prepare.outputs.pr-head-sha }}
+          EXPECTED_HEAD_REPO: ${{ needs.prepare.outputs.pr-head-repo }}
+          EXPECTED_HEAD_BRANCH: ${{ needs.prepare.outputs.pr-head-branch }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const prNumber = Number(process.env.EXPECTED_PR);
+            const expectedSha = (process.env.EXPECTED_SHA || '').toLowerCase();
+            const expectedRepo = `${context.repo.owner}/${context.repo.repo}`;
+            const expectedBaseBranch = (context.payload.repository && context.payload.repository.default_branch) || 'main';
+
+            const { data: pr } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: prNumber,
+            });
+
+            const baseRepoFullName = pr.base && pr.base.repo && pr.base.repo.full_name;
+            const baseRef = pr.base && pr.base.ref;
+            if (!baseRepoFullName || baseRepoFullName !== expectedRepo || !baseRef || baseRef !== expectedBaseBranch) {
+              core.setFailed(
+                `PR #${prNumber} base mismatch: repo='${baseRepoFullName || 'undefined'}' ref='${baseRef || 'undefined'}', expected '${expectedRepo}:${expectedBaseBranch}'.`
+              );
+              return;
+            }
+
+            const prHeadRepo = pr.head && pr.head.repo && pr.head.repo.full_name;
+            const prHeadBranch = pr.head && pr.head.ref;
+            if (!prHeadRepo || prHeadRepo !== process.env.EXPECTED_HEAD_REPO || !prHeadBranch || prHeadBranch !== process.env.EXPECTED_HEAD_BRANCH) {
+              core.setFailed(`PR #${prNumber} head repository/branch changed unexpectedly before deployment.`);
+              return;
+            }
+
+            const liveSha = (pr.head && pr.head.sha ? pr.head.sha : '').toLowerCase();
+            if (pr.state !== 'open') {
+              core.info(`PR #${prNumber} became '${pr.state}' while queued. Skipping deployment to prevent resurrecting closed preview.`);
+              core.setOutput('deploy-ready', 'false');
+              return;
+            }
+
+            if (liveSha !== expectedSha) {
+              core.info(`PR #${prNumber} head SHA advanced from ${expectedSha} to ${liveSha} while queued. Skipping stale deployment.`);
+              core.setOutput('deploy-ready', 'false');
+              return;
+            }
+
+            core.setOutput('deploy-ready', 'true');
+            console.log(`Preflight passed for PR #${prNumber} at SHA ${liveSha}`);
+
+      # Checkout only the trusted default branch so rossjrw/pr-preview-action
+      # has git repository context; never checkout or run PR-controlled code.
+      - name: Checkout default branch
+        if: steps.preflight.outputs.deploy-ready == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+
+      - name: Download verified build artifact
+        if: steps.preflight.outputs.deploy-ready == 'true'
+        id: download-build
+        env:
+          PRODUCER_RUN_ID: ${{ needs.prepare.outputs.producer-run-id }}
+          BUILD_ARTIFACT_ID: ${{ needs.prepare.outputs.build-artifact-id }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const runId = Number(process.env.PRODUCER_RUN_ID);
+            const expectedArtId = Number(process.env.BUILD_ARTIFACT_ID);
+
+            const artifacts = await github.paginate(
+              github.rest.actions.listWorkflowRunArtifacts,
+              {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                run_id: runId,
+                per_page: 100,
+              }
+            );
+
+            const matches = artifacts.filter(a => a.name === 'pr-preview-build');
+            if (matches.length !== 1) {
+              core.setFailed(`Expected exactly 1 'pr-preview-build' artifact in run ${runId}, found ${matches.length}.`);
+              return;
+            }
+            const expectedRepoId = context.payload.repository && context.payload.repository.id;
+            if (!Number.isSafeInteger(expectedRepoId) || expectedRepoId <= 0) {
+              core.setFailed(`Invalid or missing context.payload.repository.id: '${expectedRepoId}'.`);
+              return;
+            }
+            const art = matches[0];
+            const artRepoId = art.workflow_run && art.workflow_run.repository_id;
+            if (
+              art.id !== expectedArtId ||
+              art.expired ||
+              !art.workflow_run ||
+              art.workflow_run.id !== runId ||
+              !Number.isSafeInteger(artRepoId) ||
+              artRepoId <= 0 ||
+              artRepoId !== expectedRepoId ||
+              art.size_in_bytes <= 0 ||
+              art.size_in_bytes > 100 * 1024 * 1024
+            ) {
+              core.setFailed(
+                `Build artifact provenance/integrity check failed for artifact ID ${art.id} in run ${runId} (repository_id=${artRepoId}, expected=${expectedRepoId}).`
+              );
+              return;
+            }
+
+            const download = await github.rest.actions.downloadArtifact({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              artifact_id: art.id,
+              archive_format: 'zip',
+            });
+
+            const buildZipPath = path.join(process.env.RUNNER_TEMP, 'pr-preview-build.zip');
+            fs.writeFileSync(buildZipPath, Buffer.from(download.data));
+            core.setOutput('build-zip-path', buildZipPath);
+            console.log(`Downloaded verified pr-preview-build (id=${art.id}, size=${art.size_in_bytes})`);
+
+      - name: Safely extract build artifact
+        if: steps.preflight.outputs.deploy-ready == 'true'
+        env:
+          BUILD_ZIP: ${{ steps.download-build.outputs.build-zip-path }}
+        run: |
+          python3 - <<'PY'
+          import os, posixpath, shutil, stat, zipfile
+
+          zip_path = os.environ['BUILD_ZIP']
+          dest_dir = os.path.realpath(os.path.join(os.environ['GITHUB_WORKSPACE'], 'dist'))
+          if os.path.exists(dest_dir):
+              shutil.rmtree(dest_dir)
+          os.makedirs(dest_dir, exist_ok=True)
+
+          max_files = int(os.environ.get('MAX_FILES', '50000'))
+          max_zip_bytes = int(os.environ.get('MAX_ZIP_BYTES', str(100 * 1024 * 1024)))
+          max_entry_bytes = int(os.environ.get('MAX_ENTRY_BYTES', str(100 * 1024 * 1024)))
+          max_total_bytes = int(os.environ.get('MAX_TOTAL_BYTES', str(250 * 1024 * 1024)))
+          chunk_size = 65536
+
+          actual_zip_bytes = os.path.getsize(zip_path)
+          if actual_zip_bytes <= 0 or actual_zip_bytes > max_zip_bytes:
+              raise SystemExit(f"Archive zip size out of bounds: {actual_zip_bytes} bytes")
+
+          declared_total_bytes = 0
+          extracted_total_bytes = 0
+          seen = set()
+
+          with zipfile.ZipFile(zip_path, 'r') as zf:
+              infos = zf.infolist()
+              if len(infos) > max_files:
+                  raise SystemExit(f"Too many archive entries: {len(infos)}")
+              for info in infos:
+                  name = info.filename
+                  if not name or '\\' in name or name.startswith('/'):
+                      raise SystemExit(f"Unsafe archive entry path: {name!r}")
+                  norm = posixpath.normpath(name)
+                  if norm in ('..', '.') or norm.startswith('../'):
+                      raise SystemExit(f"Path traversal in archive entry: {name!r}")
+                  if norm in seen:
+                      raise SystemExit(f"Duplicate archive entry: {norm!r}")
+                  seen.add(norm)
+                  mode = (info.external_attr >> 16) & 0o170000
+                  if mode != 0 and not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+                      raise SystemExit(f"Unsafe file type (symlink/special) in archive: {name!r}")
+                  if info.is_dir():
+                      continue
+                  declared_total_bytes += info.file_size
+                  if info.file_size < 0 or info.file_size > max_entry_bytes or declared_total_bytes > max_total_bytes:
+                      raise SystemExit("Archive header exceeds size safety limit")
+                  target = os.path.realpath(os.path.join(dest_dir, norm))
+                  if not target.startswith(dest_dir + os.sep):
+                      raise SystemExit(f"Escaped destination path: {target!r}")
+                  os.makedirs(os.path.dirname(target), exist_ok=True)
+                  entry_written = 0
+                  with zf.open(info, 'r') as src, open(target, 'wb') as dst:
+                      while True:
+                          chunk = src.read(chunk_size)
+                          if not chunk:
+                              break
+                          entry_written += len(chunk)
+                          extracted_total_bytes += len(chunk)
+                          if entry_written > max_entry_bytes or extracted_total_bytes > max_total_bytes:
+                              raise SystemExit(
+                                  f"Actual extracted bytes exceeded limit (entry={entry_written}, total={extracted_total_bytes})"
+                              )
+                          dst.write(chunk)
+                  if entry_written != info.file_size:
+                      raise SystemExit(
+                          f"Spoofed ZIP entry size for {name!r}: extracted {entry_written} bytes, header claimed {info.file_size}"
+                      )
+          PY
+
+      - name: Deploy preview
+        if: steps.preflight.outputs.deploy-ready == 'true'
+        id: deploy-preview
+        uses: rossjrw/pr-preview-action@873417d2df72380da1f3978378fb58560bcde976 # v1.8.2
+        with:
+          source-dir: ./dist/
+          preview-branch: gh-pages
+          umbrella-dir: pr-preview
+          pr-number: ${{ needs.prepare.outputs.pr-number }}
+          action: deploy
+          comment: false
+
+      # Workaround: pr-preview-action's built-in comment does not work under
+      # workflow_run because it never forwards pr-number to sticky-pull-request-comment.
+      # See: https://github.com/rossjrw/pr-preview-action/pull/131
+      - name: Comment preview URL on PR
+        if: steps.preflight.outputs.deploy-ready == 'true'
+        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
+        with:
+          header: pr-preview
+          number: ${{ needs.prepare.outputs.pr-number }}
+          message: |
+            <table><tr><td>========================================</td></tr><tr><td><img src="https://www.jenkins.io/images/logos/jenkins/jenkins.svg" width="17" alt="Jenkins"> <strong>PR Preview => Plugin Modernizer Stats</strong></td></tr><tr><td>========================================</td></tr></table>
+
+            | | |
+            | :--- | :--- |
+            | **Status** | :white_check_mark: Preview deployed successfully! |
+            | **Preview URL** | ${{ steps.deploy-preview.outputs.preview-url }} :rocket: |
+            | **Commit** | `${{ needs.prepare.outputs.pr-head-sha }}` |
+
+            > :hourglass: _This preview is automatically updated on each commit push..._
