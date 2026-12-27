@@ -16,7 +16,7 @@ import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import ExpandMoreOutlined from '@mui/icons-material/ExpandMoreOutlined';
 import ExpandLessOutlined from '@mui/icons-material/ExpandLessOutlined';
 import { useFailedMigrations } from '../../hooks/useMetadata';
-import type { PluginReport, Migration } from '../../types';
+import type { PluginReport } from '../../types';
 import { colors } from '../../theme';
 
 const cellSx = {
@@ -51,20 +51,7 @@ export default function RawDataSection({ plugin }: RawDataSectionProps) {
     const data = {
       pluginName: plugin.pluginName,
       pluginRepository: plugin.pluginRepository,
-      migrations: plugin.migrations.map((m: Migration) => ({
-        pluginVersion: m.pluginVersion,
-        jenkinsBaseline: m.jenkinsBaseline ?? '',
-        targetBaseline: m.targetBaseline,
-        effectiveBaseline: m.effectiveBaseline,
-        jenkinsVersion: m.jenkinsVersion,
-        migrationName: m.migrationName,
-        migrationDescription: m.migrationDescription,
-        tags: m.tags,
-        migrationId: m.migrationId,
-        migrationStatus: m.migrationStatus,
-        pullRequestUrl: m.pullRequestUrl,
-        pullRequestStatus: m.pullRequestStatus,
-      })),
+      migrations: plugin.rawAggregatedMigrations ?? plugin.migrations,
     };
     return JSON.stringify(data, null, 2);
   }, [plugin]);
