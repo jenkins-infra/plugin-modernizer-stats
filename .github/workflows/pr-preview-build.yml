@@ -1,31 +1,413 @@
 name: Build PR Preview
 
 on:
-  pull_request:
-    branches: [main]
+  workflow_run:
+    workflows: ['CI']
+    types: [completed]
 
-permissions:
-  contents: read
-
-concurrency:
-  group: preview-build-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+permissions: {}
 
 jobs:
-  # Untrusted PR code executes strictly inside on: pull_request
-  # (read-only GITHUB_TOKEN, no secrets, PR-scoped cache isolated from main).
-  build-preview:
+  # Trusted default-branch PR resolution after CI passes.
+  # Never checks out PR code; writes an immutable-window metadata artifact
+  # before any untrusted build step can start.
+  resolve:
+    if: github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      pull-requests: read
+    outputs:
+      should-build: ${{ steps.resolve-pr.outputs.should-build }}
+      pr-number: ${{ steps.resolve-pr.outputs.pr-number }}
+      pr-head-sha: ${{ steps.resolve-pr.outputs.pr-head-sha }}
+    steps:
+      - name: Resolve PR identity from triggering CI run
+        id: resolve-pr
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const wr = context.payload.workflow_run;
+            const expectedRepo = `${context.repo.owner}/${context.repo.repo}`;
+            const expectedBaseBranch = (context.payload.repository && context.payload.repository.default_branch) || 'main';
+            const expectedCiPath = '.github/workflows/ci.yml';
+
+            if (!wr || !Number.isSafeInteger(wr.id) || wr.id <= 0) {
+              core.setFailed('Missing or invalid workflow_run payload.');
+              return;
+            }
+            if (!Number.isSafeInteger(wr.workflow_id) || wr.workflow_id <= 0) {
+              core.setFailed(`Triggering CI run ${wr.id} is missing a valid workflow_id: '${wr.workflow_id}'.`);
+              return;
+            }
+            if (wr.event !== 'pull_request') {
+              core.setFailed(`Unexpected triggering workflow event '${wr.event}', expected 'pull_request'.`);
+              return;
+            }
+            if (wr.conclusion !== 'success') {
+              core.setFailed(`Unexpected triggering workflow conclusion '${wr.conclusion}', expected 'success'.`);
+              return;
+            }
+
+            const wrRepo = wr.repository && wr.repository.full_name;
+            if (!wrRepo || wrRepo !== expectedRepo) {
+              core.setFailed(`Unexpected workflow_run repository '${wrRepo || 'undefined'}', expected '${expectedRepo}'.`);
+              return;
+            }
+
+            const expectedRepoId = context.payload.repository && context.payload.repository.id;
+            if (!Number.isSafeInteger(expectedRepoId) || expectedRepoId <= 0) {
+              core.setFailed(`Invalid or missing context.payload.repository.id: '${expectedRepoId}'.`);
+              return;
+            }
+
+            let repoWorkflows;
+            try {
+              repoWorkflows = await github.paginate(
+                github.rest.actions.listRepoWorkflows,
+                {
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  per_page: 100,
+                }
+              );
+            } catch (err) {
+              core.setFailed(`Failed to enumerate repository workflows: ${err.message}`);
+              return;
+            }
+
+            const ciMatches = repoWorkflows.filter(w => w.path === expectedCiPath);
+            if (ciMatches.length !== 1) {
+              core.setFailed(`Expected exactly 1 registered workflow at '${expectedCiPath}' for 'CI', found ${ciMatches.length}.`);
+              return;
+            }
+            const ciWf = ciMatches[0];
+            if (!Number.isSafeInteger(ciWf.id) || ciWf.id <= 0 || ciWf.state !== 'active') {
+              core.setFailed(`Trusted workflow '${expectedCiPath}' is invalid or inactive (id='${ciWf.id}', state='${ciWf.state}').`);
+              return;
+            }
+            if (ciWf.name !== 'CI') {
+              core.setFailed(`Trusted workflow '${expectedCiPath}' has unexpected name '${ciWf.name}', expected 'CI'.`);
+              return;
+            }
+
+            if (wr.workflow_id !== ciWf.id || wr.name !== 'CI' || (wr.path && wr.path !== ciWf.path)) {
+              core.setFailed(
+                `Untrusted triggering workflow_run ${wr.id}: workflow_id=${wr.workflow_id} (name='${wr.name}', path='${wr.path || 'unknown'}') does not match trusted CI workflow id=${ciWf.id}.`
+              );
+              return;
+            }
+            if (
+              context.payload.workflow &&
+              ((Number.isSafeInteger(context.payload.workflow.id) && context.payload.workflow.id !== ciWf.id) ||
+                (context.payload.workflow.path && context.payload.workflow.path !== ciWf.path))
+            ) {
+              core.setFailed(
+                `Triggering event workflow mismatch: id=${context.payload.workflow.id}, path='${context.payload.workflow.path}', expected id=${ciWf.id}, path='${ciWf.path}'.`
+              );
+              return;
+            }
+
+            const headSha = (wr.head_sha || '').toLowerCase();
+            const headBranch = wr.head_branch || '';
+            const headRepo = wr.head_repository;
+            const headRepoFullName = (headRepo && headRepo.full_name) || '';
+            const headRepoOwner = (headRepo && headRepo.owner && headRepo.owner.login) || '';
+            const headRepoId = headRepo && headRepo.id;
+
+            if (
+              !/^[0-9a-f]{40}$/.test(headSha) ||
+              !headBranch ||
+              !headRepo ||
+              !headRepoFullName ||
+              !headRepoOwner ||
+              !Number.isSafeInteger(headRepoId) ||
+              headRepoId <= 0
+            ) {
+              core.setFailed(
+                `Incomplete or invalid CI workflow_run event data: sha='${headSha || 'missing'}', branch='${headBranch || 'missing'}', headRepo='${headRepoFullName || 'missing'}', owner='${headRepoOwner || 'missing'}', headRepoId='${headRepoId}'.`
+              );
+              return;
+            }
+
+            function resolveRepoFullName(repoObj) {
+              if (!repoObj || typeof repoObj !== 'object') return '';
+              const byFullName = typeof repoObj.full_name === 'string' ? repoObj.full_name : '';
+              let byUrl = '';
+              if (typeof repoObj.url === 'string' && repoObj.url) {
+                const match = repoObj.url.match(/\/repos\/([^/]+\/[^/]+)\/?$/);
+                if (match) byUrl = match[1];
+              }
+              if (byFullName && byUrl && byFullName !== byUrl) return '';
+              return byFullName || byUrl;
+            }
+
+            const openCandidateMap = new Map();
+            const staleOpenCandidateMap = new Map();
+            const closedMatches = new Set();
+            const nonDefaultBaseMatches = new Set();
+            const inspectedNums = new Set();
+            let candidateError = null;
+
+            async function checkAndAddCandidate(num) {
+              if (!Number.isSafeInteger(num) || num <= 0 || inspectedNums.has(num) || candidateError) return;
+              inspectedNums.add(num);
+              try {
+                const { data: pr } = await github.rest.pulls.get({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  pull_number: num,
+                });
+                const baseRepoFullName = pr.base && pr.base.repo && pr.base.repo.full_name;
+                const baseRef = pr.base && pr.base.ref;
+                const prHeadSha = (pr.head && pr.head.sha ? pr.head.sha : '').toLowerCase();
+                const prHeadRepo = pr.head && pr.head.repo && pr.head.repo.full_name;
+                const prHeadRef = pr.head && pr.head.ref;
+
+                if (
+                  baseRepoFullName === expectedRepo &&
+                  prHeadRepo === headRepoFullName &&
+                  prHeadRef === headBranch
+                ) {
+                  if (baseRef !== expectedBaseBranch) {
+                    if (prHeadSha === headSha) {
+                      nonDefaultBaseMatches.add(num);
+                    }
+                  } else if (pr.state === 'open') {
+                    if (prHeadSha === headSha) {
+                      openCandidateMap.set(num, pr);
+                    } else {
+                      staleOpenCandidateMap.set(num, pr);
+                    }
+                  } else if (prHeadSha === headSha) {
+                    closedMatches.add(num);
+                  }
+                }
+              } catch (e) {
+                candidateError = `Failed to verify candidate PR #${num}: ${e.message}`;
+              }
+            }
+
+            if (Array.isArray(wr.pull_requests)) {
+              for (const p of wr.pull_requests) {
+                await checkAndAddCandidate(p.number);
+                if (candidateError) {
+                  core.setFailed(`Incomplete candidate evaluation: ${candidateError}`);
+                  return;
+                }
+              }
+            }
+
+            try {
+              const commitPRs = await github.paginate(
+                github.rest.repos.listPullRequestsAssociatedWithCommit,
+                {
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  commit_sha: headSha,
+                  per_page: 100,
+                }
+              );
+              for (const p of commitPRs) {
+                await checkAndAddCandidate(p.number);
+                if (candidateError) {
+                  core.setFailed(`Incomplete candidate evaluation: ${candidateError}`);
+                  return;
+                }
+              }
+            } catch (e) {
+              core.setFailed(`Failed to enumerate PRs associated with commit SHA ${headSha}: ${e.message}`);
+              return;
+            }
+
+            try {
+              const headParam = `${headRepoOwner}:${headBranch}`;
+              const branchPRs = await github.paginate(
+                github.rest.pulls.list,
+                {
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  head: headParam,
+                  state: 'open',
+                  per_page: 100,
+                }
+              );
+              for (const p of branchPRs) {
+                await checkAndAddCandidate(p.number);
+                if (candidateError) {
+                  core.setFailed(`Incomplete candidate evaluation: ${candidateError}`);
+                  return;
+                }
+              }
+            } catch (e) {
+              core.setFailed(`Failed to enumerate candidate PRs with head '${headRepoOwner}:${headBranch}': ${e.message}`);
+              return;
+            }
+
+            function verifyCiRunPullRequests(targetPr, allowedPrShas) {
+              const targetPrNumber = targetPr.number;
+              const prHeadRepoId = targetPr.head && targetPr.head.repo && targetPr.head.repo.id;
+              if (!Number.isSafeInteger(prHeadRepoId) || prHeadRepoId <= 0) {
+                return `PR #${targetPrNumber} has missing or invalid head.repo.id: '${prHeadRepoId}'.`;
+              }
+              if (headRepoId !== prHeadRepoId) {
+                return `PR #${targetPrNumber} head repository ID (${prHeadRepoId}) does not match CI run head_repository ID (${headRepoId}).`;
+              }
+              if (!Array.isArray(wr.pull_requests)) {
+                return `CI workflow run ${wr.id} returned invalid pull_requests field.`;
+              }
+              if (wr.pull_requests.length > 1) {
+                return `CI workflow run ${wr.id} has ambiguous pull_requests entries (${wr.pull_requests.length}).`;
+              }
+              if (wr.pull_requests.length === 0) {
+                if (headRepoFullName === expectedRepo) {
+                  return `CI workflow run ${wr.id} for same-repo PR is missing an associated pull_requests entry.`;
+                }
+                console.log(`CI workflow run ${wr.id} has empty pull_requests (expected for fork PR from '${headRepoFullName}').`);
+                return null;
+              }
+
+              const runPr = wr.pull_requests[0];
+              const runPrHeadSha = (runPr && runPr.head && runPr.head.sha ? runPr.head.sha : '').toLowerCase();
+              const runPrHeadBranch = runPr && runPr.head && runPr.head.ref;
+              const runPrHeadRepoObj = runPr && runPr.head && runPr.head.repo;
+              const runPrHeadRepo = resolveRepoFullName(runPrHeadRepoObj);
+              const runPrBaseRepoObj = runPr && runPr.base && runPr.base.repo;
+              const runPrBaseRepo = resolveRepoFullName(runPrBaseRepoObj);
+              const runPrBaseRef = runPr && runPr.base && runPr.base.ref;
+              const runPrHeadRepoId = runPrHeadRepoObj && runPrHeadRepoObj.id;
+
+              if (
+                !runPr ||
+                runPr.number !== targetPrNumber ||
+                !allowedPrShas.includes(runPrHeadSha) ||
+                runPrHeadBranch !== headBranch ||
+                !runPrHeadRepo ||
+                runPrHeadRepo !== headRepoFullName ||
+                (runPrBaseRepoObj && runPrBaseRepo !== expectedRepo) ||
+                (runPrBaseRef && runPrBaseRef !== expectedBaseBranch) ||
+                !Number.isSafeInteger(runPrHeadRepoId) ||
+                runPrHeadRepoId <= 0 ||
+                runPrHeadRepoId !== headRepoId
+              ) {
+                return (
+                  `CI workflow run ${wr.id} pull_requests[0] mismatch: number='${runPr && runPr.number}', ` +
+                  `sha='${runPrHeadSha}', branch='${runPrHeadBranch}', headRepo='${runPrHeadRepo}', baseRepo='${runPrBaseRepo}'.`
+                );
+              }
+
+              return null;
+            }
+
+            const totalOpenMatches = openCandidateMap.size + staleOpenCandidateMap.size;
+            if (totalOpenMatches > 1) {
+              const matched = [
+                ...Array.from(openCandidateMap.keys()),
+                ...Array.from(staleOpenCandidateMap.keys()),
+              ]
+                .map(n => `#${n}`)
+                .join(', ');
+              core.setFailed(`Ambiguous match: multiple open PRs (${matched}) match head '${headRepoFullName}:${headBranch}'.`);
+              return;
+            }
+
+            if (openCandidateMap.size === 0) {
+              if (staleOpenCandidateMap.size === 1) {
+                const stalePr = Array.from(staleOpenCandidateMap.values())[0];
+                const stalePrNumber = stalePr.number;
+                const liveHeadSha = (stalePr.head && stalePr.head.sha ? stalePr.head.sha : '').toLowerCase();
+                if (!/^[0-9a-f]{40}$/.test(liveHeadSha) || liveHeadSha === headSha) {
+                  core.setFailed(`Stale candidate PR #${stalePrNumber} has missing or invalid current head SHA '${liveHeadSha}'.`);
+                  return;
+                }
+                const staleErr = verifyCiRunPullRequests(stalePr, [headSha, liveHeadSha]);
+                if (staleErr) {
+                  core.setFailed(staleErr);
+                  return;
+                }
+                core.info(
+                  `Stale CI run for PR #${stalePrNumber}: PR head SHA advanced from ${headSha} to ${liveHeadSha}. Skipping preview build safely.`
+                );
+                core.setOutput('should-build', 'false');
+                return;
+              }
+              if (closedMatches.size > 0) {
+                const closedList = Array.from(closedMatches).map(n => `#${n}`).join(', ');
+                core.info(`Matching PR (${closedList}) is no longer open. Skipping preview build safely.`);
+                core.setOutput('should-build', 'false');
+                return;
+              }
+              if (nonDefaultBaseMatches.size > 0) {
+                const nonDefaultList = Array.from(nonDefaultBaseMatches).map(n => `#${n}`).join(', ');
+                core.setFailed(`PR (${nonDefaultList}) does not target '${expectedBaseBranch}'.`);
+                return;
+              }
+              core.setFailed(
+                `Could not find an open PR matching head SHA ${headSha}, head repo ${headRepoFullName}, branch ${headBranch}, and base '${expectedBaseBranch}'.`
+              );
+              return;
+            }
+
+            const pr = Array.from(openCandidateMap.values())[0];
+            const ciErr = verifyCiRunPullRequests(pr, [headSha]);
+            if (ciErr) {
+              core.setFailed(ciErr);
+              return;
+            }
+
+            const metaDir = path.join(process.env.RUNNER_TEMP, 'pr-preview-meta');
+            fs.mkdirSync(metaDir, { recursive: true });
+            fs.writeFileSync(
+              path.join(metaDir, 'meta.json'),
+              JSON.stringify({
+                ciRunId: wr.id,
+                prNumber: pr.number,
+                prHeadSha: headSha,
+              }),
+              'utf8'
+            );
+
+            core.setOutput('should-build', 'true');
+            core.setOutput('pr-number', String(pr.number));
+            core.setOutput('pr-head-sha', headSha);
+            console.log(`Resolved PR #${pr.number} at ${headSha} from CI run ${wr.id}`);
+
+      - name: Upload trusted PR metadata
+        if: steps.resolve-pr.outputs.should-build == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-preview-meta
+          path: ${{ runner.temp }}/pr-preview-meta/meta.json
+          if-no-files-found: error
+
+      - name: Enforce metadata timestamp separation
+        if: steps.resolve-pr.outputs.should-build == 'true'
+        run: sleep 3
+
+  # Untrusted PR code runs strictly with read-only contents permission,
+  # zero secrets/environments, disabled persistent git credentials, and
+  # disabled npm caching.
+  build-preview:
+    needs: resolve
+    if: needs.resolve.outputs.should-build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    concurrency:
+      group: preview-build-${{ needs.resolve.outputs.pr-number }}
+      cancel-in-progress: true
     steps:
       - name: Checkout PR head commit
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: refs/pull/${{ needs.resolve.outputs.pr-number }}/head
           persist-credentials: false
 
       - name: Verify checked-out commit SHA
         env:
-          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_SHA: ${{ needs.resolve.outputs.pr-head-sha }}
         run: |
           if [ -z "$EXPECTED_SHA" ] || ! echo "$EXPECTED_SHA" | grep -Eq '^[0-9a-fA-F]{40}$'; then
             echo "::error::Missing or invalid expected PR head SHA: '$EXPECTED_SHA'"
@@ -55,7 +437,7 @@ jobs:
       - name: Build for preview
         env:
           REPO_NAME: ${{ github.event.repository.name }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_NUMBER: ${{ needs.resolve.outputs.pr-number }}
         run: |
           if ! printf '%s' "$PR_NUMBER" | grep -Eq '^[1-9][0-9]*$'; then
             echo "::error::Invalid PR number: '$PR_NUMBER'"
