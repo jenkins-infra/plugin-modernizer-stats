@@ -97,6 +97,19 @@ function extractPreflightScript(workflowYaml: string): string {
   return dedentWorkflowBlock(scriptMatch![1]);
 }
 
+function extractCleanupVerifyScript(workflowYaml: string): string {
+  const marker = '- name: Verify PR cleanup event';
+  const start = workflowYaml.indexOf(marker);
+  expect(start).toBeGreaterThan(-1);
+
+  const afterMarker = workflowYaml.slice(start);
+  const scriptMatch = afterMarker.match(
+    /script:\s*\|\r?\n([\s\S]*?)\r?\n\s*# Checkout only the trusted default branch/
+  );
+  expect(scriptMatch).not.toBeNull();
+  return dedentWorkflowBlock(scriptMatch![1]);
+}
+
 function resolveBashExecutable(): string {
   const candidates = ['C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files\\Git\\usr\\bin\\bash.exe'];
   for (const candidate of candidates) {
@@ -2125,5 +2138,162 @@ describe('Additional provenance, rerun, ZIP, checkout SHA, and preflight regress
     expect(headBranchChanged.failures).toHaveLength(1);
     expect(headBranchChanged.failures[0]).toContain('head repository/branch changed unexpectedly');
     expect(headBranchChanged.outputs['deploy-ready']).toBeUndefined();
+  });
+});
+
+async function runCleanupVerifyStep(
+  options: {
+    payloadPr?: Record<string, unknown> | null;
+    apiPr?: Record<string, unknown>;
+  } = {}
+) {
+  const workflowYaml = readFileSync(CLEANUP_PREVIEW_PATH, 'utf8');
+  const script = extractCleanupVerifyScript(workflowYaml);
+
+  const defaultClosedPr = makePr({
+    state: 'closed',
+    merged: false,
+  });
+
+  const payloadPr = options.payloadPr === undefined ? defaultClosedPr : options.payloadPr;
+  const apiPr = options.apiPr ?? defaultClosedPr;
+
+  const failures: string[] = [];
+  const outputs: Record<string, string> = {};
+  const infos: string[] = [];
+  let pullsGetCalls = 0;
+
+  const core = {
+    setFailed: (msg: string) => {
+      failures.push(msg);
+    },
+    setOutput: (key: string, val: string) => {
+      outputs[key] = val;
+    },
+    info: (msg: string) => {
+      infos.push(msg);
+    },
+  };
+
+  const github = {
+    rest: {
+      pulls: {
+        get: async () => {
+          pullsGetCalls++;
+          return { data: apiPr };
+        },
+      },
+    },
+  };
+
+  const context = {
+    repo: { owner: 'jenkins-infra', repo: 'plugin-modernizer-stats' },
+    payload: {
+      ...(payloadPr === null ? {} : { pull_request: payloadPr }),
+    },
+  };
+
+  const fn = new AsyncFunction('console', 'core', 'github', 'context', script);
+  await fn({ log: () => {} }, core, github, context);
+
+  return { failures, outputs, infos, pullsGetCalls };
+}
+
+describe('pr-preview-cleanup.yml Verify PR cleanup event runtime checks', () => {
+  it('proceeds with cleanup when pr.head.repo is null (deleted fork) for closed and merged PRs on matching base repo', async () => {
+    const deletedForkClosed = makePr({
+      state: 'closed',
+      merged: false,
+      head: {
+        ref: 'deleted-fork-branch',
+        sha: HEAD_SHA,
+        repo: null,
+      },
+    });
+    const closedRes = await runCleanupVerifyStep({
+      payloadPr: deletedForkClosed,
+      apiPr: deletedForkClosed,
+    });
+    expect(closedRes.failures).toEqual([]);
+    expect(closedRes.outputs['should-cleanup']).toBe('true');
+    expect(closedRes.outputs['pr-number']).toBe('209');
+    expect(closedRes.outputs['is-merged']).toBe('false');
+
+    const deletedForkMerged = makePr({
+      state: 'closed',
+      merged: true,
+      head: {
+        ref: 'deleted-fork-branch',
+        sha: HEAD_SHA,
+        repo: null,
+      },
+    });
+    const mergedRes = await runCleanupVerifyStep({
+      payloadPr: deletedForkMerged,
+      apiPr: deletedForkMerged,
+    });
+    expect(mergedRes.failures).toEqual([]);
+    expect(mergedRes.outputs['should-cleanup']).toBe('true');
+    expect(mergedRes.outputs['pr-number']).toBe('209');
+    expect(mergedRes.outputs['is-merged']).toBe('true');
+  });
+
+  it('skips cleanup safely without failing when the API reports the PR is still open', async () => {
+    const openApiPr = makePr({
+      state: 'open',
+      merged: false,
+    });
+    const res = await runCleanupVerifyStep({
+      apiPr: openApiPr,
+    });
+    expect(res.failures).toEqual([]);
+    expect(res.outputs['should-cleanup']).toBe('false');
+    expect(res.outputs['pr-number']).toBeUndefined();
+    expect(res.infos.some((m) => m.includes("is currently 'open' (not closed)"))).toBe(true);
+  });
+
+  it('fails closed when payload base repo, API base repo, or PR number is mismatched or invalid', async () => {
+    const payloadMismatch = await runCleanupVerifyStep({
+      payloadPr: makePr({
+        state: 'closed',
+        base: {
+          ref: 'main',
+          repo: { id: 999999, full_name: 'attacker/other-repo' },
+        },
+      }),
+    });
+    expect(payloadMismatch.failures).toHaveLength(1);
+    expect(payloadMismatch.failures[0]).toContain("does not match 'jenkins-infra/plugin-modernizer-stats'");
+    expect(payloadMismatch.pullsGetCalls).toBe(0);
+    expect(payloadMismatch.outputs['should-cleanup']).toBeUndefined();
+
+    const apiMismatch = await runCleanupVerifyStep({
+      apiPr: makePr({
+        state: 'closed',
+        base: {
+          ref: 'main',
+          repo: { id: 999999, full_name: 'attacker/other-repo' },
+        },
+      }),
+    });
+    expect(apiMismatch.failures).toHaveLength(1);
+    expect(apiMismatch.failures[0]).toContain('API base repository');
+    expect(apiMismatch.outputs['should-cleanup']).toBeUndefined();
+
+    const missingApiBaseRepo = await runCleanupVerifyStep({
+      apiPr: makePr({
+        state: 'closed',
+        base: { ref: 'main', repo: null },
+      }),
+    });
+    expect(missingApiBaseRepo.failures).toHaveLength(1);
+    expect(missingApiBaseRepo.failures[0]).toContain('API base repository');
+
+    const invalidNumber = await runCleanupVerifyStep({
+      payloadPr: makePr({ number: 0, state: 'closed' }),
+    });
+    expect(invalidNumber.failures).toHaveLength(1);
+    expect(invalidNumber.failures[0]).toContain('Invalid or missing pull_request number');
+    expect(invalidNumber.pullsGetCalls).toBe(0);
   });
 });
