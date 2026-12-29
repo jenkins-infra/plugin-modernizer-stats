@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import RawDataSection from '../../../src/components/pluginDetail/RawDataSection';
 import type { PluginReport } from '../../../src/types';
@@ -28,8 +28,9 @@ const plugin: PluginReport = {
 };
 
 describe('RawDataSection', () => {
-  beforeEach(() => {
+  afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it('preserves complete migration records in the JSON preview', () => {
@@ -61,8 +62,6 @@ describe('RawDataSection', () => {
       defaultBranch: 'main',
       key: '2026-01-02.json',
     });
-
-    vi.unstubAllGlobals();
   });
 
   it('prefers raw aggregated records when normalized migrations differ', () => {
