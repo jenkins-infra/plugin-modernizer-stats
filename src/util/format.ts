@@ -11,5 +11,7 @@ export function formatTimestamp(ts: string | null | undefined): string {
   const normalized = ts.replace(/T(\d{2})-(\d{2})-(\d{2})$/, 'T$1:$2:$3');
   const date = new Date(normalized);
   if (isNaN(date.getTime())) return ts;
-  return date.toLocaleDateString('en-CA');
+  // Keep the date recorded in the report rather than shifting it to the viewer's time zone.
+  const calendarDate = normalized.match(/^\d{4}-\d{2}-\d{2}(?=T|$)/)?.[0];
+  return calendarDate ?? date.toLocaleDateString('en-CA');
 }

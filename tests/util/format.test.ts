@@ -12,6 +12,11 @@ describe('formatTimestamp', () => {
     console.log('  "2025-09-03T08:05:48" -> "2025-09-03"');
   });
 
+  it('preserves the recorded date when a timezone offset crosses midnight', () => {
+    expect(formatTimestamp('2025-09-03T00:30:00+14:00')).toBe('2025-09-03');
+    expect(formatTimestamp('2025-09-03T23:30:00-12:00')).toBe('2025-09-03');
+  });
+
   it('returns "—" for null', () => {
     expect(formatTimestamp(null)).toBe('—');
     console.log('  null -> "—"');
