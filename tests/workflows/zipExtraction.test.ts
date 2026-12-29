@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DEPLOY_PREVIEW_PATH = path.join(REPO_ROOT, '.github', 'workflows', 'pr-preview-deploy.yml');
-const BUILD_PREVIEW_PATH = path.join(REPO_ROOT, '.github', 'workflows', 'pr-preview-build.yml');
+const CI_WORKFLOW_PATH = path.join(REPO_ROOT, '.github', 'workflows', 'ci.yml');
 
 function resolvePythonExecutable(): string {
   for (const candidate of ['python3', 'python']) {
@@ -77,9 +77,9 @@ describe('pr-preview-deploy.yml hardening', () => {
 
   it('removes untrusted commit messages from metadata and sticky PR comments', () => {
     const deployYaml = readFileSync(DEPLOY_PREVIEW_PATH, 'utf8');
-    const buildYaml = readFileSync(BUILD_PREVIEW_PATH, 'utf8');
+    const ciYaml = readFileSync(CI_WORKFLOW_PATH, 'utf8');
 
-    expect(buildYaml).not.toContain('commitMessage');
+    expect(ciYaml).not.toContain('commitMessage');
     expect(deployYaml).not.toContain('pr-commit-message');
     expect(deployYaml).not.toContain('**Message**');
     expect(deployYaml).toContain('**Commit**');

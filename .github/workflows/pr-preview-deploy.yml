@@ -2,7 +2,7 @@ name: Deploy PR Preview
 
 on:
   workflow_run:
-    workflows: ['Build PR Preview']
+    workflows: ['CI']
     types:
       - completed
 
@@ -10,11 +10,11 @@ permissions: {}
 
 jobs:
   # ──────────────────────────────────────────────────────────────────
-  # JOB 1: Trusted PR resolver, CI verifier & artifact provenance check
-  # Triggered strictly by Build PR Preview (workflow_run). Never checks out
-  # PR code, does not treat wrBuild.head_sha or wrBuild.pull_requests as
-  # the PR identity, enforces server-side timestamp separation on
-  # pr-preview-meta across attempts, and independently re-verifies CI.
+  # JOB 1: Trusted PR resolver, CI job verifier & artifact provenance check
+  # Triggered directly by CI (pull_request). Never checks out PR code or
+  # trusts PR-uploaded metadata files; verifies both 'build' and
+  # 'build-preview' succeeded in the triggering CI run and resolves PR
+  # identity strictly from GitHub event data and REST API.
   # ──────────────────────────────────────────────────────────────────
   prepare:
     if: github.event.workflow_run.conclusion == 'success'
@@ -36,15 +36,10 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
-            const zlib = require('zlib');
-            const wrBuild = context.payload.workflow_run;
+            const wr = context.payload.workflow_run;
             const expectedRepo = `${context.repo.owner}/${context.repo.repo}`;
             const expectedBaseBranch = (context.payload.repository && context.payload.repository.default_branch) || 'main';
-
-            const TRUSTED_WORKFLOW_PATHS = {
-              CI: '.github/workflows/ci.yml',
-              'Build PR Preview': '.github/workflows/pr-preview-build.yml',
-            };
+            const expectedCiPath = '.github/workflows/ci.yml';
 
             function parseIsoMs(value, label) {
               if (typeof value !== 'string' || !value) {
@@ -57,109 +52,28 @@ jobs:
               return ms;
             }
 
-            function extractSingleZipFile(zipBuf, expectedEntryName, maxOutputBytes) {
-              if (!Buffer.isBuffer(zipBuf) || zipBuf.length < 22) {
-                throw new Error('Metadata artifact archive is empty or truncated.');
-              }
-
-              let eocdOffset = -1;
-              const minEocdOffset = Math.max(0, zipBuf.length - 65557);
-              for (let i = zipBuf.length - 22; i >= minEocdOffset; i--) {
-                if (zipBuf.readUInt32LE(i) === 0x06054b50) {
-                  const commentLen = zipBuf.readUInt16LE(i + 20);
-                  if (i + 22 + commentLen === zipBuf.length) {
-                    eocdOffset = i;
-                    break;
-                  }
-                }
-              }
-              if (eocdOffset < 0) {
-                throw new Error('Metadata artifact archive is missing End of Central Directory record.');
-              }
-
-              const diskEntries = zipBuf.readUInt16LE(eocdOffset + 8);
-              const totalEntries = zipBuf.readUInt16LE(eocdOffset + 10);
-              const cdSize = zipBuf.readUInt32LE(eocdOffset + 12);
-              const cdOffset = zipBuf.readUInt32LE(eocdOffset + 16);
-
-              if (diskEntries !== 1 || totalEntries !== 1 || cdOffset + cdSize > eocdOffset || cdSize < 46) {
-                throw new Error(`Expected exactly 1 metadata archive entry, found ${totalEntries}.`);
-              }
-              if (zipBuf.readUInt32LE(cdOffset) !== 0x02014b50) {
-                throw new Error('Metadata archive has invalid Central Directory signature.');
-              }
-
-              const method = zipBuf.readUInt16LE(cdOffset + 10);
-              const compressedSize = zipBuf.readUInt32LE(cdOffset + 20);
-              const uncompressedSize = zipBuf.readUInt32LE(cdOffset + 24);
-              const cdNameLen = zipBuf.readUInt16LE(cdOffset + 28);
-              const cdExtraLen = zipBuf.readUInt16LE(cdOffset + 30);
-              const cdCommentLen = zipBuf.readUInt16LE(cdOffset + 32);
-              const localHeaderOffset = zipBuf.readUInt32LE(cdOffset + 42);
-
-              if (46 + cdNameLen + cdExtraLen + cdCommentLen > cdSize) {
-                throw new Error('Metadata archive Central Directory entry exceeds directory bounds.');
-              }
-              const entryName = zipBuf.toString('utf8', cdOffset + 46, cdOffset + 46 + cdNameLen);
-              if (entryName !== expectedEntryName) {
-                throw new Error(`Unexpected metadata archive entry '${entryName}', expected '${expectedEntryName}'.`);
-              }
-              if (uncompressedSize <= 0 || uncompressedSize > maxOutputBytes) {
-                throw new Error(`Metadata archive entry size out of bounds: ${uncompressedSize} bytes.`);
-              }
-              if (localHeaderOffset + 30 > cdOffset || zipBuf.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
-                throw new Error('Metadata archive has invalid Local File Header.');
-              }
-
-              const lfhNameLen = zipBuf.readUInt16LE(localHeaderOffset + 26);
-              const lfhExtraLen = zipBuf.readUInt16LE(localHeaderOffset + 28);
-              const dataStart = localHeaderOffset + 30 + lfhNameLen + lfhExtraLen;
-              const dataEnd = dataStart + compressedSize;
-              if (dataEnd > cdOffset) {
-                throw new Error('Metadata archive compressed data exceeds Central Directory offset.');
-              }
-
-              const compressed = zipBuf.subarray(dataStart, dataEnd);
-              let output;
-              if (method === 0) {
-                if (compressed.length !== uncompressedSize) {
-                  throw new Error('Stored metadata entry size mismatch.');
-                }
-                output = compressed;
-              } else if (method === 8) {
-                output = zlib.inflateRawSync(compressed, { maxOutputLength: maxOutputBytes });
-              } else {
-                throw new Error(`Unsupported metadata archive compression method: ${method}.`);
-              }
-
-              if (output.length !== uncompressedSize) {
-                throw new Error(`Decompressed metadata size mismatch: got ${output.length}, expected ${uncompressedSize}.`);
-              }
-              return output.toString('utf8');
-            }
-
-            if (!wrBuild || !Number.isSafeInteger(wrBuild.id) || wrBuild.id <= 0) {
+            if (!wr || !Number.isSafeInteger(wr.id) || wr.id <= 0) {
               core.setFailed('Missing or invalid workflow_run payload.');
               return;
             }
-            if (!Number.isSafeInteger(wrBuild.workflow_id) || wrBuild.workflow_id <= 0) {
-              core.setFailed(`Triggering workflow_run ${wrBuild.id} is missing a valid workflow_id: '${wrBuild.workflow_id}'.`);
+            if (!Number.isSafeInteger(wr.workflow_id) || wr.workflow_id <= 0) {
+              core.setFailed(`Triggering workflow_run ${wr.id} is missing a valid workflow_id: '${wr.workflow_id}'.`);
               return;
             }
-            if (!Number.isSafeInteger(wrBuild.run_attempt) || wrBuild.run_attempt < 1 || wrBuild.run_attempt > 20) {
-              core.setFailed(`Triggering workflow_run ${wrBuild.id} has invalid run_attempt: '${wrBuild.run_attempt}'.`);
+            if (!Number.isSafeInteger(wr.run_attempt) || wr.run_attempt < 1 || wr.run_attempt > 20) {
+              core.setFailed(`Triggering workflow_run ${wr.id} has invalid run_attempt: '${wr.run_attempt}'.`);
               return;
             }
-            if (wrBuild.event !== 'workflow_run') {
-              core.setFailed(`Unexpected triggering workflow event '${wrBuild.event}', expected 'workflow_run'.`);
+            if (wr.event !== 'pull_request') {
+              core.setFailed(`Unexpected triggering workflow event '${wr.event}', expected 'pull_request'.`);
               return;
             }
-            if (wrBuild.conclusion !== 'success') {
-              core.setFailed(`Unexpected triggering workflow conclusion '${wrBuild.conclusion}', expected 'success'.`);
+            if (wr.conclusion !== 'success') {
+              core.setFailed(`Unexpected triggering workflow conclusion '${wr.conclusion}', expected 'success'.`);
               return;
             }
 
-            const wrRepo = wrBuild.repository && wrBuild.repository.full_name;
+            const wrRepo = wr.repository && wr.repository.full_name;
             if (!wrRepo || wrRepo !== expectedRepo) {
               core.setFailed(`Unexpected workflow_run repository '${wrRepo || 'undefined'}', expected '${expectedRepo}'.`);
               return;
@@ -171,15 +85,7 @@ jobs:
               return;
             }
 
-            let wrBuildCreatedMs;
-            try {
-              wrBuildCreatedMs = parseIsoMs(wrBuild.created_at, 'Build PR Preview workflow_run.created_at');
-            } catch (err) {
-              core.setFailed(err.message);
-              return;
-            }
-
-            // Resolve trusted workflow IDs strictly by exact workflow file path on the base repository
+            // Resolve trusted CI workflow ID strictly by exact file path on the base repository
             let repoWorkflows;
             try {
               repoWorkflows = await github.paginate(
@@ -195,398 +101,55 @@ jobs:
               return;
             }
 
-            const trustedWorkflows = {};
-            for (const [roleName, expectedPath] of Object.entries(TRUSTED_WORKFLOW_PATHS)) {
-              const matches = repoWorkflows.filter(w => w.path === expectedPath);
-              if (matches.length !== 1) {
-                core.setFailed(
-                  `Expected exactly 1 registered workflow at '${expectedPath}' for '${roleName}', found ${matches.length}.`
-                );
-                return;
-              }
-              const wf = matches[0];
-              if (!Number.isSafeInteger(wf.id) || wf.id <= 0 || wf.state !== 'active') {
-                core.setFailed(
-                  `Trusted workflow '${expectedPath}' is invalid or inactive (id='${wf.id}', state='${wf.state}').`
-                );
-                return;
-              }
-              if (wf.name !== roleName) {
-                core.setFailed(
-                  `Trusted workflow '${expectedPath}' has unexpected name '${wf.name}', expected '${roleName}'.`
-                );
-                return;
-              }
-              trustedWorkflows[roleName] = wf;
-            }
-
-            if (trustedWorkflows['CI'].id === trustedWorkflows['Build PR Preview'].id) {
-              core.setFailed('Resolved identical workflow IDs for CI and Build PR Preview.');
+            const ciMatches = repoWorkflows.filter(w => w.path === expectedCiPath);
+            if (ciMatches.length !== 1) {
+              core.setFailed(`Expected exactly 1 registered workflow at '${expectedCiPath}' for 'CI', found ${ciMatches.length}.`);
               return;
             }
-
-            const expectedBuildWf = trustedWorkflows['Build PR Preview'];
-            if (wrBuild.workflow_id !== expectedBuildWf.id) {
+            const expectedCiWf = ciMatches[0];
+            if (!Number.isSafeInteger(expectedCiWf.id) || expectedCiWf.id <= 0 || expectedCiWf.state !== 'active') {
               core.setFailed(
-                `Untrusted triggering workflow_run ${wrBuild.id}: workflow_id=${wrBuild.workflow_id} (name='${wrBuild.name}', path='${wrBuild.path || 'unknown'}') does not match trusted Build PR Preview workflow id=${expectedBuildWf.id}.`
+                `Trusted workflow '${expectedCiPath}' is invalid or inactive (id='${expectedCiWf.id}', state='${expectedCiWf.state}').`
               );
               return;
             }
-            if (wrBuild.name !== 'Build PR Preview' || (wrBuild.path && wrBuild.path !== expectedBuildWf.path)) {
+            if (expectedCiWf.name !== 'CI') {
+              core.setFailed(`Trusted workflow '${expectedCiPath}' has unexpected name '${expectedCiWf.name}', expected 'CI'.`);
+              return;
+            }
+
+            if (wr.workflow_id !== expectedCiWf.id) {
               core.setFailed(
-                `Triggering workflow_run ${wrBuild.id} metadata mismatch: name='${wrBuild.name}', path='${wrBuild.path || 'unknown'}', expected 'Build PR Preview' at '${expectedBuildWf.path}'.`
+                `Untrusted triggering workflow_run ${wr.id}: workflow_id=${wr.workflow_id} (name='${wr.name}', path='${wr.path || 'unknown'}') does not match trusted CI workflow id=${expectedCiWf.id}.`
+              );
+              return;
+            }
+            if (wr.name !== 'CI' || (wr.path && wr.path !== expectedCiWf.path)) {
+              core.setFailed(
+                `Triggering workflow_run ${wr.id} metadata mismatch: name='${wr.name}', path='${wr.path || 'unknown'}', expected 'CI' at '${expectedCiWf.path}'.`
               );
               return;
             }
             if (
               context.payload.workflow &&
-              ((Number.isSafeInteger(context.payload.workflow.id) && context.payload.workflow.id !== expectedBuildWf.id) ||
-                (context.payload.workflow.path && context.payload.workflow.path !== expectedBuildWf.path))
+              ((Number.isSafeInteger(context.payload.workflow.id) && context.payload.workflow.id !== expectedCiWf.id) ||
+                (context.payload.workflow.path && context.payload.workflow.path !== expectedCiWf.path))
             ) {
               core.setFailed(
-                `Triggering event workflow mismatch: id=${context.payload.workflow.id}, path='${context.payload.workflow.path}', expected id=${expectedBuildWf.id}, path='${expectedBuildWf.path}'.`
+                `Triggering event workflow mismatch: id=${context.payload.workflow.id}, path='${context.payload.workflow.path}', expected id=${expectedCiWf.id}, path='${expectedCiWf.path}'.`
               );
               return;
             }
 
-            // Inspect all job attempts of wrBuild so partial reruns cannot conceal an earlier build-preview overwrite
-            const attemptJobsList = [];
-            for (let attempt = 1; attempt <= wrBuild.run_attempt; attempt++) {
-              let jobs;
-              try {
-                jobs = await github.paginate(
-                  github.rest.actions.listJobsForWorkflowRunAttempt,
-                  {
-                    owner: context.repo.owner,
-                    repo: context.repo.repo,
-                    run_id: wrBuild.id,
-                    attempt_number: attempt,
-                    per_page: 100,
-                  }
-                );
-              } catch (err) {
-                core.setFailed(`Failed to list jobs for Build PR Preview run ${wrBuild.id} attempt ${attempt}: ${err.message}`);
-                return;
-              }
-              attemptJobsList.push({ attempt, jobs });
-            }
-
-            const currentAttemptJobs = attemptJobsList[attemptJobsList.length - 1].jobs;
-            if (!Array.isArray(currentAttemptJobs) || currentAttemptJobs.length !== 2) {
-              core.setFailed(
-                `Expected exactly 2 jobs ('resolve' and 'build-preview') in Build PR Preview run ${wrBuild.id} attempt ${wrBuild.run_attempt}, found ${Array.isArray(currentAttemptJobs) ? currentAttemptJobs.length : 'invalid'}.`
-              );
-              return;
-            }
-
-            const resolveMatches = currentAttemptJobs.filter(j => j && j.name === 'resolve');
-            const buildJobMatches = currentAttemptJobs.filter(j => j && j.name === 'build-preview');
-            if (resolveMatches.length !== 1 || buildJobMatches.length !== 1) {
-              core.setFailed(
-                `Unexpected job set in Build PR Preview run ${wrBuild.id} attempt ${wrBuild.run_attempt}: resolve=${resolveMatches.length}, build-preview=${buildJobMatches.length}.`
-              );
-              return;
-            }
-
-            const resolveJob = resolveMatches[0];
-            const buildJob = buildJobMatches[0];
-            if (
-              resolveJob.status !== 'completed' ||
-              resolveJob.conclusion !== 'success' ||
-              buildJob.status !== 'completed' ||
-              buildJob.conclusion !== 'success'
-            ) {
-              core.setFailed(
-                `Build PR Preview jobs did not both succeed cleanly (resolve=${resolveJob.status}/${resolveJob.conclusion}, build-preview=${buildJob.status}/${buildJob.conclusion}).`
-              );
-              return;
-            }
-
-            let resolveStartedMs;
-            let resolveCompletedMs;
-            let buildStartedMs;
-            try {
-              resolveStartedMs = parseIsoMs(resolveJob.started_at, 'resolve job started_at');
-              resolveCompletedMs = parseIsoMs(resolveJob.completed_at, 'resolve job completed_at');
-              buildStartedMs = parseIsoMs(buildJob.started_at, 'build-preview job started_at');
-              parseIsoMs(buildJob.completed_at, 'build-preview job completed_at');
-            } catch (err) {
-              core.setFailed(err.message);
-              return;
-            }
-
-            if (resolveStartedMs >= resolveCompletedMs || resolveCompletedMs > buildStartedMs) {
-              core.setFailed(
-                `Invalid job timestamp ordering in Build PR Preview run ${wrBuild.id}: resolve=[${resolveJob.started_at}, ${resolveJob.completed_at}], buildStart=${buildJob.started_at}.`
-              );
-              return;
-            }
-
-            const blockingBuildStartMsList = [buildStartedMs];
-            if (wrBuild.run_attempt > 1) {
-              const firstAttemptResolve = (attemptJobsList[0].jobs || []).filter(j => j && j.name === 'resolve');
-              if (firstAttemptResolve.length !== 1) {
-                core.setFailed(`Original attempt 1 'resolve' job missing in Build PR Preview run ${wrBuild.id}.`);
-                return;
-              }
-              const origResolve = firstAttemptResolve[0];
-              if (origResolve.id === resolveJob.id) {
-                let origStartMs;
-                let origCompMs;
-                try {
-                  origStartMs = parseIsoMs(origResolve.started_at, 'attempt 1 resolve started_at');
-                  origCompMs = parseIsoMs(origResolve.completed_at, 'attempt 1 resolve completed_at');
-                } catch (err) {
-                  core.setFailed(err.message);
-                  return;
-                }
-                if (origResolve.conclusion !== 'success' || origStartMs !== resolveStartedMs || origCompMs !== resolveCompletedMs) {
-                  core.setFailed(`Original attempt 1 'resolve' job state/timestamps inconsistent on rerun.`);
-                  return;
-                }
-              }
-
-              for (let i = 0; i < attemptJobsList.length - 1; i++) {
-                const { attempt, jobs } = attemptJobsList[i];
-                for (const job of jobs || []) {
-                  if (!job || job.name !== 'build-preview') continue;
-                  if (job.status === 'skipped' && !job.started_at) continue;
-                  let earlyBuildStartMs;
-                  let earlyBuildCompMs;
-                  try {
-                    earlyBuildStartMs = parseIsoMs(job.started_at, `attempt ${attempt} build-preview started_at`);
-                    earlyBuildCompMs = parseIsoMs(job.completed_at, `attempt ${attempt} build-preview completed_at`);
-                  } catch (err) {
-                    core.setFailed(`Unverifiable earlier attempt ${attempt} build-preview job: ${err.message}`);
-                    return;
-                  }
-                  if (earlyBuildCompMs > resolveStartedMs) {
-                    blockingBuildStartMsList.push(earlyBuildStartMs);
-                  }
-                }
-              }
-            }
-
-            // Verify pr-preview-meta and pr-preview-build artifacts produced by wrBuild.id
-            let artifacts;
-            try {
-              artifacts = await github.paginate(
-                github.rest.actions.listWorkflowRunArtifacts,
-                {
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  run_id: wrBuild.id,
-                  per_page: 100,
-                }
-              );
-            } catch (err) {
-              core.setFailed(`Failed to list artifacts for Build PR Preview run ${wrBuild.id}: ${err.message}`);
-              return;
-            }
-
-            const metaMatches = artifacts.filter(a => a.name === 'pr-preview-meta');
-            if (metaMatches.length !== 1) {
-              core.setFailed(
-                `Expected exactly 1 artifact named 'pr-preview-meta' in run ${wrBuild.id}, found ${metaMatches.length}.`
-              );
-              return;
-            }
-            const metaArt = metaMatches[0];
-            if (!Number.isSafeInteger(metaArt.id) || metaArt.id <= 0) {
-              core.setFailed(`Invalid artifact ID for 'pr-preview-meta': ${metaArt.id}`);
-              return;
-            }
-            if (metaArt.expired) {
-              core.setFailed(`Artifact 'pr-preview-meta' (id: ${metaArt.id}) is expired.`);
-              return;
-            }
-            if (!Number.isFinite(metaArt.size_in_bytes) || metaArt.size_in_bytes <= 0 || metaArt.size_in_bytes > 4096) {
-              core.setFailed(`Artifact 'pr-preview-meta' (id: ${metaArt.id}) has invalid size ${metaArt.size_in_bytes} bytes.`);
-              return;
-            }
-            if (!metaArt.workflow_run || metaArt.workflow_run.id !== wrBuild.id) {
-              core.setFailed(
-                `Artifact 'pr-preview-meta' (id: ${metaArt.id}) producer run mismatch: got ${metaArt.workflow_run && metaArt.workflow_run.id}, expected ${wrBuild.id}.`
-              );
-              return;
-            }
-            const metaArtRepoId = metaArt.workflow_run && metaArt.workflow_run.repository_id;
-            if (!Number.isSafeInteger(metaArtRepoId) || metaArtRepoId <= 0 || metaArtRepoId !== expectedRepoId) {
-              core.setFailed(
-                `Artifact 'pr-preview-meta' (id: ${metaArt.id}) repository_id mismatch or invalid: got '${metaArtRepoId}', expected '${expectedRepoId}'.`
-              );
-              return;
-            }
-
-            let metaCreatedMs;
-            try {
-              metaCreatedMs = parseIsoMs(metaArt.created_at, 'pr-preview-meta.created_at');
-            } catch (err) {
-              core.setFailed(err.message);
-              return;
-            }
-            if (metaCreatedMs < resolveStartedMs || metaCreatedMs >= resolveCompletedMs) {
-              core.setFailed(
-                `Artifact 'pr-preview-meta' timestamp (${metaArt.created_at}) falls outside trusted resolve window [${resolveJob.started_at}, ${resolveJob.completed_at}).`
-              );
-              return;
-            }
-            for (const blockStartMs of blockingBuildStartMsList) {
-              if (metaCreatedMs >= blockStartMs) {
-                core.setFailed(
-                  `Artifact 'pr-preview-meta' timestamp (${metaArt.created_at}) is not strictly before untrusted build-preview start (${new Date(blockStartMs).toISOString()}).`
-                );
-                return;
-              }
-            }
-
-            const buildMatches = artifacts.filter(a => a.name === 'pr-preview-build');
-            if (buildMatches.length !== 1) {
-              core.setFailed(
-                `Expected exactly 1 artifact named 'pr-preview-build' in run ${wrBuild.id}, found ${buildMatches.length}.`
-              );
-              return;
-            }
-            const buildArt = buildMatches[0];
-            if (!Number.isSafeInteger(buildArt.id) || buildArt.id <= 0) {
-              core.setFailed(`Invalid artifact ID for 'pr-preview-build': ${buildArt.id}`);
-              return;
-            }
-            if (buildArt.expired) {
-              core.setFailed(`Artifact 'pr-preview-build' (id: ${buildArt.id}) is expired.`);
-              return;
-            }
-            if (!Number.isFinite(buildArt.size_in_bytes) || buildArt.size_in_bytes <= 0 || buildArt.size_in_bytes > 100 * 1024 * 1024) {
-              core.setFailed(`Artifact 'pr-preview-build' (id: ${buildArt.id}) has invalid size ${buildArt.size_in_bytes} bytes.`);
-              return;
-            }
-            if (!buildArt.workflow_run || buildArt.workflow_run.id !== wrBuild.id) {
-              core.setFailed(
-                `Artifact 'pr-preview-build' (id: ${buildArt.id}) producer run mismatch: got ${buildArt.workflow_run && buildArt.workflow_run.id}, expected ${wrBuild.id}.`
-              );
-              return;
-            }
-            const buildArtRepoId = buildArt.workflow_run && buildArt.workflow_run.repository_id;
-            if (!Number.isSafeInteger(buildArtRepoId) || buildArtRepoId <= 0) {
-              core.setFailed(
-                `Artifact 'pr-preview-build' (id: ${buildArt.id}) has missing or invalid workflow_run.repository_id: '${buildArtRepoId}'.`
-              );
-              return;
-            }
-            if (buildArtRepoId !== expectedRepoId) {
-              core.setFailed(
-                `Artifact 'pr-preview-build' (id: ${buildArt.id}) repository_id mismatch: got ${buildArtRepoId}, expected ${expectedRepoId}.`
-              );
-              return;
-            }
-            if (buildArt.created_at) {
-              let buildArtCreatedMs;
-              try {
-                buildArtCreatedMs = parseIsoMs(buildArt.created_at, 'pr-preview-build.created_at');
-              } catch (err) {
-                core.setFailed(err.message);
-                return;
-              }
-              if (buildArtCreatedMs < buildStartedMs) {
-                core.setFailed(
-                  `Artifact 'pr-preview-build' timestamp (${buildArt.created_at}) predates current build-preview start (${buildJob.started_at}).`
-                );
-                return;
-              }
-            }
-
-            let parsedMeta;
-            try {
-              const metaDownload = await github.rest.actions.downloadArtifact({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                artifact_id: metaArt.id,
-                archive_format: 'zip',
-              });
-              const metaJsonStr = extractSingleZipFile(Buffer.from(metaDownload.data), 'meta.json', 4096);
-              parsedMeta = JSON.parse(metaJsonStr);
-            } catch (err) {
-              core.setFailed(`Failed to download or parse 'pr-preview-meta' (id: ${metaArt.id}): ${err.message}`);
-              return;
-            }
-
-            if (
-              !parsedMeta ||
-              typeof parsedMeta !== 'object' ||
-              Array.isArray(parsedMeta) ||
-              Object.keys(parsedMeta).length !== 3 ||
-              !Number.isSafeInteger(parsedMeta.ciRunId) ||
-              parsedMeta.ciRunId <= 0 ||
-              !Number.isSafeInteger(parsedMeta.prNumber) ||
-              parsedMeta.prNumber <= 0 ||
-              typeof parsedMeta.prHeadSha !== 'string' ||
-              !/^[0-9a-f]{40}$/.test(parsedMeta.prHeadSha)
-            ) {
-              core.setFailed('Invalid schema in downloaded pr-preview-meta payload.');
-              return;
-            }
-
-            // Treat metadata payload strictly as lookup hints: independently re-fetch and verify original CI run
-            let ciRun;
-            try {
-              const res = await github.rest.actions.getWorkflowRun({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                run_id: parsedMeta.ciRunId,
-              });
-              ciRun = res.data;
-            } catch (err) {
-              core.setFailed(`Failed to fetch referenced CI run ${parsedMeta.ciRunId}: ${err.message}`);
-              return;
-            }
-
-            const expectedCiWf = trustedWorkflows['CI'];
-            if (!ciRun || ciRun.id !== parsedMeta.ciRunId) {
-              core.setFailed(`Fetched CI run mismatch for run_id=${parsedMeta.ciRunId}.`);
-              return;
-            }
-            if (!Number.isSafeInteger(ciRun.workflow_id) || ciRun.workflow_id !== expectedCiWf.id) {
-              core.setFailed(
-                `CI workflow run ${ciRun.id} workflow_id mismatch: got '${ciRun.workflow_id}', expected '${expectedCiWf.id}' (${expectedCiWf.path}).`
-              );
-              return;
-            }
-            if (ciRun.path && ciRun.path !== expectedCiWf.path) {
-              core.setFailed(`CI workflow run ${ciRun.id} path mismatch: got '${ciRun.path}', expected '${expectedCiWf.path}'.`);
-              return;
-            }
-            let ciCreatedMs;
-            try {
-              ciCreatedMs = parseIsoMs(ciRun.created_at, 'CI workflow_run.created_at');
-            } catch (err) {
-              core.setFailed(err.message);
-              return;
-            }
-            if (ciCreatedMs > wrBuildCreatedMs) {
-              core.setFailed(
-                `Referenced CI run ${ciRun.id} (${ciRun.created_at}) was created after Build PR Preview (${wrBuild.created_at}).`
-              );
-              return;
-            }
-
-            const ciRepo = ciRun.repository && ciRun.repository.full_name;
-            if (ciRun.name !== 'CI' || ciRun.event !== 'pull_request' || ciRun.conclusion !== 'success' || ciRepo !== expectedRepo) {
-              core.setFailed(
-                `CI workflow run ${ciRun.id} failed basic validity: name='${ciRun.name}', event='${ciRun.event}', conclusion='${ciRun.conclusion}', repo='${ciRepo}'.`
-              );
-              return;
-            }
-
-            const headSha = (ciRun.head_sha || '').toLowerCase();
-            const headBranch = ciRun.head_branch || '';
-            const headRepo = ciRun.head_repository;
+            const headSha = (wr.head_sha || '').toLowerCase();
+            const headBranch = wr.head_branch || '';
+            const headRepo = wr.head_repository;
             const headRepoFullName = (headRepo && headRepo.full_name) || '';
             const headRepoOwner = (headRepo && headRepo.owner && headRepo.owner.login) || '';
             const headRepoId = headRepo && headRepo.id;
 
             if (
               !/^[0-9a-f]{40}$/.test(headSha) ||
-              headSha !== parsedMeta.prHeadSha ||
               !headBranch ||
               !headRepo ||
               !headRepoFullName ||
@@ -595,8 +158,65 @@ jobs:
               headRepoId <= 0
             ) {
               core.setFailed(
-                `Incomplete or mismatched CI workflow_run event data: sha='${headSha || 'missing'}', metaSha='${parsedMeta.prHeadSha}', branch='${headBranch || 'missing'}', headRepo='${headRepoFullName || 'missing'}', owner='${headRepoOwner || 'missing'}', headRepoId='${headRepoId}'.`
+                `Incomplete or invalid CI workflow_run event data: sha='${headSha || 'missing'}', branch='${headBranch || 'missing'}', headRepo='${headRepoFullName || 'missing'}', owner='${headRepoOwner || 'missing'}', headRepoId='${headRepoId}'.`
               );
+              return;
+            }
+
+            // Require both 'build' and 'build-preview' jobs in this exact CI run attempt to succeed
+            let ciAttemptJobs;
+            try {
+              ciAttemptJobs = await github.paginate(
+                github.rest.actions.listJobsForWorkflowRunAttempt,
+                {
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  run_id: wr.id,
+                  attempt_number: wr.run_attempt,
+                  per_page: 100,
+                }
+              );
+            } catch (err) {
+              core.setFailed(`Failed to list jobs for CI run ${wr.id} attempt ${wr.run_attempt}: ${err.message}`);
+              return;
+            }
+
+            if (!Array.isArray(ciAttemptJobs) || ciAttemptJobs.length !== 2) {
+              core.setFailed(
+                `Expected exactly 2 jobs ('build' and 'build-preview') in CI run ${wr.id} attempt ${wr.run_attempt}, found ${Array.isArray(ciAttemptJobs) ? ciAttemptJobs.length : 'invalid'}.`
+              );
+              return;
+            }
+
+            const buildJobMatches = ciAttemptJobs.filter(j => j && j.name === 'build');
+            const previewJobMatches = ciAttemptJobs.filter(j => j && j.name === 'build-preview');
+            if (buildJobMatches.length !== 1 || previewJobMatches.length !== 1) {
+              core.setFailed(
+                `Unexpected job set in CI run ${wr.id} attempt ${wr.run_attempt}: build=${buildJobMatches.length}, build-preview=${previewJobMatches.length}.`
+              );
+              return;
+            }
+
+            const ciBuildJob = buildJobMatches[0];
+            const previewBuildJob = previewJobMatches[0];
+            if (
+              ciBuildJob.status !== 'completed' ||
+              ciBuildJob.conclusion !== 'success' ||
+              previewBuildJob.status !== 'completed' ||
+              previewBuildJob.conclusion !== 'success'
+            ) {
+              core.setFailed(
+                `CI jobs did not both succeed cleanly (build=${ciBuildJob.status}/${ciBuildJob.conclusion}, build-preview=${previewBuildJob.status}/${previewBuildJob.conclusion}).`
+              );
+              return;
+            }
+
+            let previewBuildStartedMs;
+            try {
+              previewBuildStartedMs = parseIsoMs(previewBuildJob.started_at, 'build-preview job started_at');
+              parseIsoMs(previewBuildJob.completed_at, 'build-preview job completed_at');
+            } catch (err) {
+              core.setFailed(err.message);
               return;
             }
 
@@ -658,8 +278,9 @@ jobs:
               }
             }
 
-            if (Array.isArray(ciRun.pull_requests)) {
-              for (const p of ciRun.pull_requests) {
+            // Strategy 1: workflow_run.pull_requests (populated for same-repo PRs)
+            if (Array.isArray(wr.pull_requests)) {
+              for (const p of wr.pull_requests) {
                 await checkAndAddCandidate(p.number);
                 if (candidateError) {
                   core.setFailed(`Incomplete candidate evaluation: ${candidateError}`);
@@ -668,6 +289,7 @@ jobs:
               }
             }
 
+            // Strategy 2: commit SHA association (works for same-repo AND fork PRs)
             try {
               const commitPRs = await github.paginate(
                 github.rest.repos.listPullRequestsAssociatedWithCommit,
@@ -690,6 +312,7 @@ jobs:
               return;
             }
 
+            // Strategy 3: search open PRs by head "owner:branch" to catch ambiguity
             try {
               const headParam = `${headRepoOwner}:${headBranch}`;
               const branchPRs = await github.paginate(
@@ -795,12 +418,6 @@ jobs:
               if (staleOpenCandidateMap.size === 1) {
                 const stalePr = Array.from(staleOpenCandidateMap.values())[0];
                 const stalePrNumber = stalePr.number;
-                if (stalePrNumber !== parsedMeta.prNumber) {
-                  core.setFailed(
-                    `Metadata PR number (${parsedMeta.prNumber}) does not match resolved stale PR #${stalePrNumber}.`
-                  );
-                  return;
-                }
                 const liveHeadSha = (stalePr.head && stalePr.head.sha ? stalePr.head.sha : '').toLowerCase();
                 if (!/^[0-9a-f]{40}$/.test(liveHeadSha) || liveHeadSha === headSha) {
                   core.setFailed(
@@ -809,7 +426,7 @@ jobs:
                   return;
                 }
 
-                const staleErr = verifyRunRepoAndPullRequests(ciRun, 'CI', stalePr, [headSha, liveHeadSha]);
+                const staleErr = verifyRunRepoAndPullRequests(wr, 'CI', stalePr, [headSha, liveHeadSha]);
                 if (staleErr) {
                   core.setFailed(staleErr);
                   return;
@@ -840,17 +457,84 @@ jobs:
 
             const pr = Array.from(openCandidateMap.values())[0];
             const prNumber = pr.number;
-            if (prNumber !== parsedMeta.prNumber) {
+
+            const ciErr = verifyRunRepoAndPullRequests(wr, 'CI', pr, [headSha]);
+            if (ciErr) {
+              core.setFailed(ciErr);
+              return;
+            }
+
+            // Select and verify the pr-preview-build artifact produced strictly by this triggering CI run
+            let artifacts;
+            try {
+              artifacts = await github.paginate(
+                github.rest.actions.listWorkflowRunArtifacts,
+                {
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  run_id: wr.id,
+                  per_page: 100,
+                }
+              );
+            } catch (err) {
+              core.setFailed(`Failed to list artifacts for CI run ${wr.id}: ${err.message}`);
+              return;
+            }
+
+            const buildMatches = artifacts.filter(a => a.name === 'pr-preview-build');
+            if (buildMatches.length !== 1) {
               core.setFailed(
-                `Metadata PR number (${parsedMeta.prNumber}) does not match resolved open PR #${prNumber}.`
+                `Expected exactly 1 artifact named 'pr-preview-build' in CI run ${wr.id}, found ${buildMatches.length}.`
               );
               return;
             }
 
-            const ciErr = verifyRunRepoAndPullRequests(ciRun, 'CI', pr, [headSha]);
-            if (ciErr) {
-              core.setFailed(ciErr);
+            const buildArt = buildMatches[0];
+            if (!Number.isSafeInteger(buildArt.id) || buildArt.id <= 0) {
+              core.setFailed(`Invalid artifact ID for 'pr-preview-build': ${buildArt.id}`);
               return;
+            }
+            if (buildArt.expired) {
+              core.setFailed(`Artifact 'pr-preview-build' (id: ${buildArt.id}) is expired.`);
+              return;
+            }
+            if (!Number.isFinite(buildArt.size_in_bytes) || buildArt.size_in_bytes <= 0 || buildArt.size_in_bytes > 100 * 1024 * 1024) {
+              core.setFailed(`Artifact 'pr-preview-build' (id: ${buildArt.id}) has invalid size ${buildArt.size_in_bytes} bytes.`);
+              return;
+            }
+            if (!buildArt.workflow_run || buildArt.workflow_run.id !== wr.id) {
+              core.setFailed(
+                `Artifact 'pr-preview-build' (id: ${buildArt.id}) producer run mismatch: got ${buildArt.workflow_run && buildArt.workflow_run.id}, expected ${wr.id}.`
+              );
+              return;
+            }
+            const buildArtRepoId = buildArt.workflow_run && buildArt.workflow_run.repository_id;
+            if (!Number.isSafeInteger(buildArtRepoId) || buildArtRepoId <= 0) {
+              core.setFailed(
+                `Artifact 'pr-preview-build' (id: ${buildArt.id}) has missing or invalid workflow_run.repository_id: '${buildArtRepoId}'.`
+              );
+              return;
+            }
+            if (buildArtRepoId !== expectedRepoId) {
+              core.setFailed(
+                `Artifact 'pr-preview-build' (id: ${buildArt.id}) repository_id mismatch: got ${buildArtRepoId}, expected ${expectedRepoId}.`
+              );
+              return;
+            }
+            if (buildArt.created_at) {
+              let buildArtCreatedMs;
+              try {
+                buildArtCreatedMs = parseIsoMs(buildArt.created_at, 'pr-preview-build.created_at');
+              } catch (err) {
+                core.setFailed(err.message);
+                return;
+              }
+              if (buildArtCreatedMs < previewBuildStartedMs) {
+                core.setFailed(
+                  `Artifact 'pr-preview-build' timestamp (${buildArt.created_at}) predates current build-preview start (${previewBuildJob.started_at}).`
+                );
+                return;
+              }
             }
 
             core.setOutput('should-deploy', 'true');
@@ -859,9 +543,9 @@ jobs:
             core.setOutput('pr-head-repo', headRepoFullName);
             core.setOutput('pr-head-branch', headBranch);
             core.setOutput('build-artifact-id', String(buildArt.id));
-            core.setOutput('producer-run-id', String(wrBuild.id));
+            core.setOutput('producer-run-id', String(wr.id));
             console.log(
-              `Prepared PR #${prNumber}: should-deploy='true', ciRun=${ciRun.id}, buildRun=${wrBuild.id}, artifact=${buildArt.id}`
+              `Prepared PR #${prNumber}: should-deploy='true', ciRun=${wr.id}, artifact=${buildArt.id}`
             );
 
   # ──────────────────────────────────────────────────────────────────
