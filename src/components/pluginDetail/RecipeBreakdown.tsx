@@ -102,9 +102,21 @@ export default function RecipeBreakdown({ migrations }: RecipeBreakdownProps) {
           <TableBody>
             {recipes.map((r) => {
               const hasUnknown = r.applied > r.success + r.fail;
-              const statusLabel = r.fail > 0 ? '\u2717 Failed' : hasUnknown ? '? Unknown' : '\u2713 Modernized';
-              const statusColor =
-                r.fail > 0 ? colors.error.light : hasUnknown ? colors.text.muted : colors.success.light;
+              const isMixed = r.success > 0 && r.fail > 0;
+              const statusLabel = isMixed
+                ? '\u26A0 Partial'
+                : r.fail > 0
+                  ? '\u2717 Failed'
+                  : hasUnknown
+                    ? '? Unknown'
+                    : '\u2713 Modernized';
+              const statusColor = isMixed
+                ? colors.warning.dark
+                : r.fail > 0
+                  ? colors.error.light
+                  : hasUnknown
+                    ? colors.text.muted
+                    : colors.success.light;
               return (
                 <TableRow key={r.fullId} sx={{ '&:hover': { bgcolor: colors.bg.hoverSubtle } }}>
                   <TableCell sx={{ ...cellSx, color: colors.primary.dark, fontWeight: 500 }}>{r.name}</TableCell>
