@@ -76,6 +76,7 @@ applied to. Those rows are applications, so a plugin the recipe ran against twic
 
 ## Migrations are not pull requests
 
-Re-running a recipe force-pushes to the existing pull request rather than opening a new one, so
-migration counts are higher than pull request counts. Compare the pull request totals in the dashboard's
-summary line with its migration total to see the gap.
+By default, re-running a recipe leaves an open pull request unchanged and doesn't open a new one
+(`--on-duplicate-pr` changes this), and failed runs often have no pull request, so migration counts are
+higher than pull request counts. Compare the pull request totals in the dashboard's summary line with
+its migration total to see the gap.
