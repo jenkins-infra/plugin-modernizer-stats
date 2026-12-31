@@ -46,7 +46,6 @@ Open <http://localhost:5173/plugin-modernizer-stats/> in your browser.
 CI runs these on every pull request. Run them locally before pushing:
 
 ```bash
-pre-commit run -a     # needs https://pre-commit.com
 npm run lint          # ESLint
 npm run format:check  # Prettier (npm run format fixes it)
 npm test              # Vitest
