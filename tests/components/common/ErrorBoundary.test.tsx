@@ -66,6 +66,19 @@ describe('ErrorBoundary', () => {
     console.log('  ErrorBoundary : dynamic import failure treated as chunk load error');
   });
 
+  it('detects Firefox dynamic import failure as chunk load error', () => {
+    const moduleError = new Error('error loading dynamically imported module');
+
+    render(
+      <ErrorBoundary>
+        <ThrowingComponent error={moduleError} />
+      </ErrorBoundary>
+    );
+
+    expect(screen.getByText('A new version is available')).toBeDefined();
+    console.log('  ErrorBoundary : Firefox dynamic import failure treated as chunk load error');
+  });
+
   it('renders custom fallback when provided', () => {
     const fallback = <div>Custom fallback UI</div>;
 
