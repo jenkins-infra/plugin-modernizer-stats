@@ -122,27 +122,27 @@ export const dataClient = {
     };
   },
 
-  async getRecipe(recipeId: string): Promise<Result<RecipeReport>> {
+  async getRecipe(recipeId: string): Promise<Result<RecipeReport | null>> {
     const result = await getReport();
     if (!result.ok) return result as { ok: false; error: string };
     const report = result.data;
 
     const recipe = report.recipes[recipeId];
     if (!recipe) {
-      return { ok: false, error: `Recipe '${recipeId}' not found` };
+      return { ok: true, data: null };
     }
 
     return { ok: true, data: recipe };
   },
 
-  async getPluginReport(pluginId: string): Promise<Result<PluginReport>> {
+  async getPluginReport(pluginId: string): Promise<Result<PluginReport | null>> {
     const result = await getReport();
     if (!result.ok) return result as { ok: false; error: string };
     const report = result.data;
 
     const pluginData = report.plugins[pluginId];
     if (!pluginData) {
-      return { ok: false, error: `Plugin '${pluginId}' not found` };
+      return { ok: true, data: null };
     }
 
     return { ok: true, data: buildPluginReport(pluginId, pluginData) };

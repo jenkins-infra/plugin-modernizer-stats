@@ -124,17 +124,15 @@ describe('usePluginData', () => {
     );
   });
 
-  it('returns error for unknown plugin', async () => {
-    mockClient.getPluginReport.mockResolvedValue({ ok: false, error: "Plugin 'unknown' not found" });
+  it('returns null data without an error for unknown plugin', async () => {
+    mockClient.getPluginReport.mockResolvedValue({ ok: true, data: null });
 
     const { result } = renderHook(() => usePluginData('unknown'));
 
     await waitFor(() => expect(result.current.loading).toBe(false));
 
     expect(result.current.data).toBeNull();
-    expect(result.current.error).toContain('unknown');
-    console.log(`  mock data    : plugin "unknown" does not exist`);
-    console.log(`  usePluginData: error="${result.current.error}"`);
+    expect(result.current.error).toBeNull();
   });
 });
 
@@ -172,17 +170,15 @@ describe('useRecipeData', () => {
     );
   });
 
-  it('returns error for unknown recipe', async () => {
-    mockClient.getRecipe.mockResolvedValue({ ok: false, error: "Recipe 'unknown.recipe' not found" });
+  it('returns null data without an error for unknown recipe', async () => {
+    mockClient.getRecipe.mockResolvedValue({ ok: true, data: null });
 
     const { result } = renderHook(() => useRecipeData('unknown.recipe'));
 
     await waitFor(() => expect(result.current.loading).toBe(false));
 
     expect(result.current.data).toBeNull();
-    expect(result.current.error).toContain('unknown.recipe');
-    console.log(`  mock data    : recipe "unknown.recipe" does not exist`);
-    console.log(`  useRecipeData: error="${result.current.error}"`);
+    expect(result.current.error).toBeNull();
   });
 });
 
