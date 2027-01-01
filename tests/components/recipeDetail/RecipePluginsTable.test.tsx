@@ -42,6 +42,18 @@ describe('RecipePluginsTable', () => {
     console.log('  RecipePluginsTable : "Affected Plugins (5)" rendered');
   });
 
+  it('counts a plugin once in the title when the recipe ran on it twice', () => {
+    renderTable({
+      ...addCodeOwnerRecipe,
+      plugins: [
+        ...addCodeOwnerPlugins,
+        { pluginName: 'syslog-logger', status: 'success', timestamp: '2025-07-08T08-14-40' },
+      ],
+    });
+    expect(screen.getByText('Affected Plugins (5)')).toBeDefined();
+    expect(screen.getAllByText('syslog-logger')).toHaveLength(2);
+  });
+
   it('renders table headers', () => {
     renderTable();
     expect(screen.getByText('Plugin')).toBeDefined();
