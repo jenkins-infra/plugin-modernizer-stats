@@ -30,15 +30,15 @@ export default function PluginHeader({ plugin }: PluginHeaderProps) {
   const statusInfo = statusLabelMap[status] ?? statusLabelMap['white'];
 
   const { mergedPRs, version, branch } = useMemo(() => {
-    let merged = 0;
+    const merged = new Set<string>();
     let ver = '';
     let br = '';
     for (const m of plugin.migrations) {
-      if (m.pullRequestStatus === 'merged') merged++;
+      if (m.pullRequestStatus === 'merged' && m.pullRequestUrl) merged.add(m.pullRequestUrl);
       if (!ver && m.pluginVersion) ver = m.pluginVersion;
       if (!br && m.defaultBranch) br = m.defaultBranch;
     }
-    return { mergedPRs: merged, version: ver, branch: br };
+    return { mergedPRs: merged.size, version: ver, branch: br };
   }, [plugin.migrations]);
 
   return (
