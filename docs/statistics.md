@@ -17,9 +17,11 @@ of plugins.
 
 ## Dashboard
 
-Totals for plugins, migrations, successes and failures, all taken straight from the report.
+Totals for plugins, migrations and failures, taken straight from the report. Successes are added up from
+the recipes, because the report also counts migrations with no recorded outcome as successful.
 
-- **Migration Status** — success against failure. Percentages are each slice's share of those two.
+- **Migration Status** — successes, failures and, as **Not Reported**, migrations with no recorded
+  outcome. Percentages are each slice's share of all migrations.
 - **Recipe Performance** — the ten recipes with the **most applications**, ordered by volume rather
   than by success rate.
 - **Migration Timeline** — successes and failures per month.
@@ -28,7 +30,8 @@ Totals for plugins, migrations, successes and failures, all taken straight from 
 - **Recipes with Most Failures** — up to eight recipes with their success and failure counts.
 
 A summary line at the bottom shows the overall success rate, the number of recipes, and the pull
-request totals from the report: all, open, merged and closed.
+request totals from the report: all, open, merged and closed. The success rate leaves out migrations with
+no recorded outcome, like the recipe rates below.
 
 ## Plugins
 

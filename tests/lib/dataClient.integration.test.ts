@@ -104,13 +104,19 @@ describe('dataClient validated against actual report.json', () => {
     console.log(`  report.json: ${pluginId} -> ${rawAgg.length} migrations, ${expectedSuccess}s/${expectedFail}f`);
   });
 
-  it('getSummary overview matches raw report overview', async () => {
+  it('getSummary overview matches the report, with successes counted from the recipes', async () => {
     const { dataClient } = await import('../../src/lib/dataClient');
     const result = await dataClient.getSummary();
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.data.overview).toEqual(realReport.overview);
+    const successfulMigrations = Object.values(realReport.recipes).reduce((sum, r) => sum + r.successCount, 0);
+    const { failedMigrations } = realReport.overview;
+    expect(result.data.overview).toEqual({
+      ...realReport.overview,
+      successfulMigrations,
+      successRate: (successfulMigrations / (successfulMigrations + failedMigrations)) * 100,
+    });
     console.log(
       `  dataClient : totalPlugins=${result.data.overview.totalPlugins}, totalMigrations=${result.data.overview.totalMigrations}, successRate=${result.data.overview.successRate}%`
     );
