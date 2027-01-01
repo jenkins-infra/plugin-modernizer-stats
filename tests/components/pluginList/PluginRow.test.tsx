@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, createEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { PluginReport, Migration } from '../../../src/types';
 import PluginRow from '../../../src/components/pluginList/PluginRow';
@@ -119,6 +119,56 @@ describe('PluginRow', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/plugins/BlazeMeterJenkinsPlugin');
     console.log(`  mock data  : clicked row for "BlazeMeterJenkinsPlugin"`);
     console.log(`  PluginRow  : navigated to "/plugins/BlazeMeterJenkinsPlugin"`);
+  });
+
+  it('does not intercept Enter on the GitHub link', () => {
+    mockNavigate.mockClear();
+    renderRow();
+    const link = screen.getByLabelText('GitHub repository for BlazeMeterJenkinsPlugin');
+    const event = createEvent.keyDown(link, { key: 'Enter' });
+    fireEvent(link, event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(mockNavigate).not.toHaveBeenCalled();
+    console.log(`  mock data  : pressed Enter on GitHub link for "BlazeMeterJenkinsPlugin"`);
+    console.log(`  PluginRow  : defaultPrevented=false, did not navigate`);
+  });
+
+  it('does not intercept Enter on the Jenkins link', () => {
+    mockNavigate.mockClear();
+    renderRow();
+    const link = screen.getByLabelText('Jenkins plugin page for BlazeMeterJenkinsPlugin');
+    const event = createEvent.keyDown(link, { key: 'Enter' });
+    fireEvent(link, event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(mockNavigate).not.toHaveBeenCalled();
+    console.log(`  mock data  : pressed Enter on Jenkins link for "BlazeMeterJenkinsPlugin"`);
+    console.log(`  PluginRow  : defaultPrevented=false, did not navigate`);
+  });
+
+  it('navigates to plugin detail page on Enter key on the row', () => {
+    mockNavigate.mockClear();
+    renderRow();
+    const row = screen.getByRole('button');
+    const event = createEvent.keyDown(row, { key: 'Enter' });
+    fireEvent(row, event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith('/plugins/BlazeMeterJenkinsPlugin');
+    console.log(`  mock data  : pressed Enter on row for "BlazeMeterJenkinsPlugin"`);
+    console.log(`  PluginRow  : defaultPrevented=true, navigated to "/plugins/BlazeMeterJenkinsPlugin"`);
+  });
+
+  it('navigates to plugin detail page on Space key on the row', () => {
+    mockNavigate.mockClear();
+    renderRow();
+    const row = screen.getByRole('button');
+    const event = createEvent.keyDown(row, { key: ' ' });
+    fireEvent(row, event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith('/plugins/BlazeMeterJenkinsPlugin');
+    console.log(`  mock data  : pressed Space on row for "BlazeMeterJenkinsPlugin"`);
+    console.log(`  PluginRow  : defaultPrevented=true, navigated to "/plugins/BlazeMeterJenkinsPlugin"`);
   });
 
   it('displays migration success count and total', () => {

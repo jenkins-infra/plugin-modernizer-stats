@@ -26,11 +26,13 @@ const mockPlugin: PluginReport = {
   latestMigration: '2025-09-03T07-37-22',
   migrations: [
     m('success', 'SetupJenkinsfile', '2025-09-03T07-37-22', {
+      pullRequestUrl: 'https://github.com/jenkinsci/absint-a3-plugin/pull/11',
       pullRequestStatus: 'merged',
       defaultBranch: 'master',
     }),
     m('fail', 'MigrateToJUnit5', '2025-09-02T14-34-52'),
     m('success', 'SetupDependabot', '2025-07-23T08-03-50', {
+      pullRequestUrl: 'https://github.com/jenkinsci/absint-a3-plugin/pull/7',
       pullRequestStatus: 'merged',
     }),
   ],
@@ -107,6 +109,18 @@ describe('PluginHeader', () => {
     const mergedBox = screen.getByTestId('merged-prs');
     expect(mergedBox.textContent).toContain('Merged PRs:');
     expect(mergedBox.textContent).toContain('2');
+  });
+
+  it('counts a merged PR once when several migrations share it', () => {
+    const pr = {
+      pullRequestUrl: 'https://github.com/jenkinsci/absint-a3-plugin/pull/11',
+      pullRequestStatus: 'merged' as const,
+    };
+    renderHeader({
+      ...mockPlugin,
+      migrations: [m('success', 'A', '2025-09-01T00-00-00', pr), m('success', 'A', '2025-09-02T00-00-00', pr)],
+    });
+    expect(screen.getByTestId('merged-prs').textContent).toBe('Merged PRs: 1');
   });
 
   it('shows last updated date', () => {
