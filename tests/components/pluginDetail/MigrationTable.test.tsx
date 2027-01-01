@@ -104,6 +104,13 @@ describe('MigrationTable (card-based)', () => {
     expect(screen.getByText('io.jenkins.tools.pluginmodernizer.SetupJenkinsfile')).toBeDefined();
   });
 
+  it('shows the branch icon in the same color as the branch name', () => {
+    renderTable();
+    const branchName = screen.getByText('master');
+    const branchIcon = branchName.parentElement!.querySelector('svg')!;
+    expect(getComputedStyle(branchIcon).color).toBe(getComputedStyle(branchName).color);
+  });
+
   it('shows a distinct icon per outcome and does not mark missing status as failed', () => {
     renderTable([
       m('success', 'A', '2025-09-03T07-37-22'),

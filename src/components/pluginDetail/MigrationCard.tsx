@@ -120,7 +120,7 @@ export default function MigrationCard({ migration: m }: MigrationCardProps) {
           ml: 4.5,
           mb: 1.5,
           fontSize: '0.8rem',
-          color: colors.text.light,
+          color: colors.text.muted,
         }}
       >
         {m.pluginVersion && <MetaLabel label="Plugin" value={`v${m.pluginVersion}`} />}
