@@ -43,6 +43,8 @@ export default function RecipeFailuresBreakdown({ recipe }: RecipeFailuresBreakd
     [recipe.plugins]
   );
 
+  const pluginCount = useMemo(() => new Set(failed.map((p) => p.pluginName)).size, [failed]);
+
   if (failed.length === 0) return null;
 
   return (
@@ -57,7 +59,7 @@ export default function RecipeFailuresBreakdown({ recipe }: RecipeFailuresBreakd
       <Box sx={{ px: { xs: 2, sm: 3 }, pt: 2.5, pb: 1.5, display: 'flex', alignItems: 'center', gap: 1 }}>
         <WarningAmberOutlined sx={{ fontSize: 20, color: colors.warning.dark }} />
         <Typography sx={{ fontSize: '1.125rem', fontWeight: 600, color: colors.text.dark }}>
-          Failed Plugins ({failed.length})
+          Failed Plugins ({pluginCount})
         </Typography>
       </Box>
       <TableContainer>
