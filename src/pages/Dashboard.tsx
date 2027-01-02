@@ -28,6 +28,7 @@ export default function Dashboard() {
 
   const migrationStatusOption = useMemo(() => {
     if (!overview) return {};
+    const other = overview.totalMigrations - overview.successfulMigrations - overview.failedMigrations;
     return {
       tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
       legend: { bottom: '0%', textStyle: { color: colors.text.body } },
@@ -44,6 +45,7 @@ export default function Dashboard() {
           data: [
             { value: overview.successfulMigrations, name: 'Success', itemStyle: { color: colors.success.light } },
             { value: overview.failedMigrations, name: 'Failed', itemStyle: { color: colors.error.light } },
+            ...(other > 0 ? [{ value: other, name: 'Other', itemStyle: { color: colors.neutral } }] : []),
           ],
         },
       ],
