@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { PluginStatusColor } from '../../src/types';
+import { resetReportCache } from '../../src/lib/dataClient';
 import PluginList from '../../src/pages/PluginList';
 import { mockReport } from '../fixtures/report';
 
@@ -57,6 +58,7 @@ describe('PluginList integration (deterministic report fixture)', () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    resetReportCache();
     vi.restoreAllMocks();
 
     fetchMock = vi.fn().mockResolvedValue({
@@ -67,6 +69,7 @@ describe('PluginList integration (deterministic report fixture)', () => {
   });
 
   afterEach(() => {
+    resetReportCache();
     vi.unstubAllGlobals();
   });
 
@@ -80,6 +83,7 @@ describe('PluginList integration (deterministic report fixture)', () => {
       expect(screen.getByText(`${EXPECTED_PLUGIN_NAMES.length} total`)).toBeDefined();
     });
     expect(screen.getAllByTestId('virtual-list')).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   }
 
   it('renders the correct total plugin count from fixture data without external network calls', async () => {

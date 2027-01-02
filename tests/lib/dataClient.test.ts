@@ -688,5 +688,27 @@ describe('dataClient', () => {
       console.log(`  1st call  : fetch 503 -> ok=false (cache cleared)`);
       console.log(`  2nd call  : fetch 200 -> ok=true (retried successfully)`);
     });
+
+    it('re-fetches after resetReportCache is called', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve(makeReport()),
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const { dataClient, resetReportCache } = await import('../../src/lib/dataClient');
+
+      const first = await dataClient.getSummary();
+      const cached = await dataClient.getSummary();
+      expect(first.ok).toBe(true);
+      expect(cached.ok).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      resetReportCache();
+
+      const afterReset = await dataClient.getSummary();
+      expect(afterReset.ok).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
   });
 });

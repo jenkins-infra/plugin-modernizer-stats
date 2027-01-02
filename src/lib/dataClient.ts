@@ -15,6 +15,10 @@ const REPORT_URL = `${import.meta.env.BASE_URL}data/report.json`;
 
 let reportPromise: Promise<Result<ReportJson>> | null = null;
 
+export function resetReportCache(): void {
+  reportPromise = null;
+}
+
 async function fetchJson<T>(url: string): Promise<Result<T>> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
