@@ -160,6 +160,21 @@ describe('Dashboard', () => {
     console.log(`  Dashboard : ${charts.length} ECharts components rendered`);
   });
 
+  it.each([
+    { successfulMigrations: 814, expected: ['Success', 'Failed', 'Other'] },
+    { successfulMigrations: 864, expected: ['Success', 'Failed'] },
+  ])('shows $expected in the status chart', async ({ successfulMigrations, expected }) => {
+    mockClient.getSummary.mockResolvedValue({
+      ok: true,
+      data: { ...mockSummary, overview: { ...mockSummary.overview, successfulMigrations } },
+    });
+    renderDashboard();
+
+    const [statusChart] = await screen.findAllByTestId('echarts-mock');
+    const option = JSON.parse(statusChart.dataset.option ?? '{}');
+    expect(option.series[0].data.map((d: { name: string }) => d.name)).toEqual(expected);
+  });
+
   it('shows months with no migrations as empty in the timeline', async () => {
     mockClient.getSummary.mockResolvedValue({
       ok: true,

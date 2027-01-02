@@ -363,6 +363,27 @@ describe('dataClient', () => {
       );
     });
 
+    it('does not count migrations with no recorded outcome as successful', async () => {
+      const report = makeReport({
+        overview: {
+          totalPlugins: 3,
+          totalMigrations: 6,
+          successfulMigrations: 4,
+          failedMigrations: 2,
+          successRate: 66.67,
+        },
+      });
+      mockFetchSuccess(report);
+      const client = await loadClient();
+
+      const result = await client.getSummary();
+
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.data.overview.successfulMigrations).toBe(3);
+      expect(result.data.overview.successRate).toBe(60);
+    });
+
     it('returns error on fetch failure', async () => {
       mockFetchFailure(500, 'Internal Server Error');
       const client = await loadClient();

@@ -8,6 +8,7 @@ import type {
   PluginData,
   Result,
 } from '../types';
+import { computeSuccessRate } from '../util/recipeStatus';
 
 const TIMEOUT_MS = 10_000;
 const REPORT_URL = `${import.meta.env.BASE_URL}data/report.json`;
@@ -88,6 +89,14 @@ export const dataClient = {
       fail: r.failureCount,
     }));
 
+    // The report counts every migration that did not fail as a success, including those with no
+    // recorded outcome, so count the successes from the recipes instead.
+    const successfulMigrations = recipes.reduce((sum, r) => sum + r.success, 0);
+    const successRate = computeSuccessRate({
+      successCount: successfulMigrations,
+      failureCount: report.overview.failedMigrations,
+    });
+
     return {
       ok: true,
       data: {
@@ -95,7 +104,7 @@ export const dataClient = {
         generatedAt: report.generatedAt,
         dataSource: report.dataSource,
         meta: report.meta,
-        overview: report.overview,
+        overview: { ...report.overview, successfulMigrations, successRate },
         pullRequests: report.pullRequests,
         timeline: report.timeline,
         tags: report.tags,
