@@ -27,7 +27,7 @@ export default function PluginStatusCards({ statusCounts, activeFilter, onFilter
     <Box
       sx={{
         display: { xs: 'flex', sm: 'grid' },
-        gridTemplateColumns: { sm: 'repeat(4, 1fr)' },
+        gridTemplateColumns: { sm: 'repeat(4, minmax(0, 1fr))' },
         gap: 1,
         overflowX: { xs: 'auto', sm: 'visible' },
         mx: { xs: -2, sm: 0 },
