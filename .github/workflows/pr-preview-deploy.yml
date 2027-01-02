@@ -505,15 +505,37 @@ jobs:
               return;
             }
 
-            const buildMatches = artifacts.filter(a => a.name === 'pr-preview-build');
-            if (buildMatches.length !== 1) {
+            const buildCandidates = artifacts.filter(a => a && a.name === 'pr-preview-build');
+            const currentBuildMatches = [];
+            for (const candidate of buildCandidates) {
+              let candidateCreatedMs;
+              try {
+                candidateCreatedMs = parseIsoMs(
+                  candidate.created_at,
+                  `pr-preview-build (id: ${candidate.id}).created_at`
+                );
+              } catch (err) {
+                core.setFailed(err.message);
+                return;
+              }
+              if (candidateCreatedMs >= previewBuildStartedMs) {
+                currentBuildMatches.push(candidate);
+              }
+            }
+            if (currentBuildMatches.length !== 1) {
+              if (buildCandidates.length > 0 && currentBuildMatches.length === 0) {
+                core.setFailed(
+                  `Artifact 'pr-preview-build' timestamp(s) predates current build-preview start (${previewBuildJob.started_at}) in CI run ${wr.id}.`
+                );
+                return;
+              }
               core.setFailed(
-                `Expected exactly 1 artifact named 'pr-preview-build' in CI run ${wr.id}, found ${buildMatches.length}.`
+                `Expected exactly 1 artifact named 'pr-preview-build' created on or after current build-preview start (${previewBuildJob.started_at}) in CI run ${wr.id}, found ${currentBuildMatches.length}.`
               );
               return;
             }
 
-            const buildArt = buildMatches[0];
+            const buildArt = currentBuildMatches[0];
             if (!Number.isSafeInteger(buildArt.id) || buildArt.id <= 0) {
               core.setFailed(`Invalid artifact ID for 'pr-preview-build': ${buildArt.id}`);
               return;
@@ -544,21 +566,6 @@ jobs:
                 `Artifact 'pr-preview-build' (id: ${buildArt.id}) repository_id mismatch: got ${buildArtRepoId}, expected ${expectedRepoId}.`
               );
               return;
-            }
-            if (buildArt.created_at) {
-              let buildArtCreatedMs;
-              try {
-                buildArtCreatedMs = parseIsoMs(buildArt.created_at, 'pr-preview-build.created_at');
-              } catch (err) {
-                core.setFailed(err.message);
-                return;
-              }
-              if (buildArtCreatedMs < previewBuildStartedMs) {
-                core.setFailed(
-                  `Artifact 'pr-preview-build' timestamp (${buildArt.created_at}) predates current build-preview start (${previewBuildJob.started_at}).`
-                );
-                return;
-              }
             }
 
             core.setOutput('should-deploy', 'true');
@@ -773,9 +780,13 @@ jobs:
               }
             );
 
-            const matches = artifacts.filter(a => a.name === 'pr-preview-build');
+            const matches = artifacts.filter(
+              a => a && a.id === expectedArtId && a.name === 'pr-preview-build'
+            );
             if (matches.length !== 1) {
-              core.setFailed(`Expected exactly 1 'pr-preview-build' artifact in run ${runId}, found ${matches.length}.`);
+              core.setFailed(
+                `Expected exactly 1 'pr-preview-build' artifact matching ID ${expectedArtId} in run ${runId}, found ${matches.length}.`
+              );
               return;
             }
             const expectedRepoId = context.payload.repository && context.payload.repository.id;
@@ -787,12 +798,14 @@ jobs:
             const artRepoId = art.workflow_run && art.workflow_run.repository_id;
             if (
               art.id !== expectedArtId ||
+              art.name !== 'pr-preview-build' ||
               art.expired ||
               !art.workflow_run ||
               art.workflow_run.id !== runId ||
               !Number.isSafeInteger(artRepoId) ||
               artRepoId <= 0 ||
               artRepoId !== expectedRepoId ||
+              !Number.isFinite(art.size_in_bytes) ||
               art.size_in_bytes <= 0 ||
               art.size_in_bytes > 100 * 1024 * 1024
             ) {

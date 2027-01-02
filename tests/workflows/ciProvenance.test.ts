@@ -346,6 +346,7 @@ async function runDownloadBuildStep(
   const artifacts = options.artifacts ?? [makeBuildArtifact(4001)];
   const failures: string[] = [];
   const outputs: Record<string, string> = {};
+  const downloadedArtifactIds: number[] = [];
 
   const core = {
     setFailed: (msg: string) => {
@@ -366,7 +367,10 @@ async function runDownloadBuildStep(
     rest: {
       actions: {
         listWorkflowRunArtifacts: async () => ({ data: artifacts }),
-        downloadArtifact: async () => ({ data: Buffer.from('PK\x05\x06' + '\x00'.repeat(18)) }),
+        downloadArtifact: async ({ artifact_id }: { artifact_id: number }) => {
+          downloadedArtifactIds.push(artifact_id);
+          return { data: Buffer.from('PK\x05\x06' + '\x00'.repeat(18)) };
+        },
       },
     },
   };
@@ -402,7 +406,7 @@ async function runDownloadBuildStep(
     rmSync(tempDir, { recursive: true, force: true });
   }
 
-  return { failures, outputs };
+  return { failures, outputs, downloadedArtifactIds };
 }
 
 async function runPreflightStep(options: {
@@ -851,6 +855,54 @@ describe('pr-preview-deploy.yml CI workflow_run provenance, job, and artifact se
     expect(partialBuildOnlyRerun.failures).toEqual([]);
     expect(partialBuildOnlyRerun.outputs['should-deploy']).toBe('true');
 
+    // Case 3: Both old (attempt 1) and new (attempt 2) pr-preview-build artifacts exist in the same run
+    const multiAttemptArtifacts = await runPrepareStep({
+      ciRunOverrides: { run_attempt: 2 },
+      latestJobs: [
+        makeCiBuildJob({ run_attempt: 1 }),
+        makeBuildPreviewJob({
+          run_attempt: 2,
+          started_at: '2026-12-28T10:05:00Z',
+          completed_at: '2026-12-28T10:05:40Z',
+        }),
+      ],
+      artifacts: [
+        makeBuildArtifact(4001, { id: 9001, created_at: '2026-12-28T10:00:38Z' }),
+        makeBuildArtifact(4001, { id: 9002, created_at: '2026-12-28T10:05:35Z' }),
+      ],
+    });
+    expect(multiAttemptArtifacts.failures).toEqual([]);
+    expect(multiAttemptArtifacts.outputs['should-deploy']).toBe('true');
+    expect(multiAttemptArtifacts.outputs['build-artifact-id']).toBe('9002');
+
+    // Fails closed if two pr-preview-build artifacts both have created_at >= current build-preview start
+    const duplicateCurrentArtifacts = await runPrepareStep({
+      ciRunOverrides: { run_attempt: 2 },
+      latestJobs: [
+        makeCiBuildJob({ run_attempt: 1 }),
+        makeBuildPreviewJob({
+          run_attempt: 2,
+          started_at: '2026-12-28T10:05:00Z',
+          completed_at: '2026-12-28T10:05:40Z',
+        }),
+      ],
+      artifacts: [
+        makeBuildArtifact(4001, { id: 9001, created_at: '2026-12-28T10:05:10Z' }),
+        makeBuildArtifact(4001, { id: 9002, created_at: '2026-12-28T10:05:35Z' }),
+      ],
+    });
+    expect(duplicateCurrentArtifacts.failures).toHaveLength(1);
+    expect(duplicateCurrentArtifacts.failures[0]).toContain('found 2');
+
+    // Fails closed if created_at is missing or invalid on any pr-preview-build artifact
+    for (const badCreatedAt of [undefined, null, '', 'not-a-date']) {
+      const badTimestamp = await runPrepareStep({
+        artifacts: [makeBuildArtifact(4001, { created_at: badCreatedAt })],
+      });
+      expect(badTimestamp.failures).toHaveLength(1);
+      expect(badTimestamp.failures[0]).toMatch(/Missing timestamp|Invalid timestamp/);
+    }
+
     // Fails closed if latest jobs contain a higher run_attempt than triggering wr.run_attempt
     const futureJobAttempt = await runPrepareStep({
       ciRunOverrides: { run_attempt: 2 },
@@ -1037,6 +1089,27 @@ describe('pr-preview-deploy.yml CI workflow_run provenance, job, and artifact se
     });
     expect(downloadMatch.failures).toEqual([]);
     expect(downloadMatch.outputs['build-zip-path']).toBeTruthy();
+
+    // Multi-attempt partial rerun: old (9001) and new (9002) pr-preview-build artifacts in same run -> downloads exact ID 9002
+    const downloadMultiAttempt = await runDownloadBuildStep({
+      buildArtifactId: '9002',
+      artifacts: [
+        makeBuildArtifact(4001, { id: 9001, created_at: '2026-12-28T10:00:38Z' }),
+        makeBuildArtifact(4001, { id: 9002, created_at: '2026-12-28T10:05:35Z' }),
+      ],
+    });
+    expect(downloadMultiAttempt.failures).toEqual([]);
+    expect(downloadMultiAttempt.downloadedArtifactIds).toEqual([9002]);
+    expect(downloadMultiAttempt.outputs['build-zip-path']).toBeTruthy();
+
+    // Fails closed if artifact ID exists under a wrong name or is missing
+    const downloadWrongName = await runDownloadBuildStep({
+      buildArtifactId: '9002',
+      artifacts: [makeBuildArtifact(4001, { id: 9001 }), makeBuildArtifact(4001, { id: 9002, name: 'other-artifact' })],
+    });
+    expect(downloadWrongName.failures).toHaveLength(1);
+    expect(downloadWrongName.failures[0]).toContain('matching ID 9002');
+    expect(downloadWrongName.downloadedArtifactIds).toEqual([]);
 
     for (const badArtRepoId of [undefined, null, 0, -5, '777777', 1.5, 424242]) {
       const prepareBadArtRepo = await runPrepareStep({
