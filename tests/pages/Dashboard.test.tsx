@@ -161,7 +161,7 @@ describe('Dashboard', () => {
   });
 
   it.each([
-    { successfulMigrations: 814, expected: ['Success', 'Failed', 'Not Reported'] },
+    { successfulMigrations: 814, expected: ['Success', 'Failed', 'Other'] },
     { successfulMigrations: 864, expected: ['Success', 'Failed'] },
   ])('shows $expected in the status chart', async ({ successfulMigrations, expected }) => {
     mockClient.getSummary.mockResolvedValue({

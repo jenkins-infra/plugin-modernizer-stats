@@ -20,7 +20,7 @@ of plugins.
 Totals for plugins, migrations and failures, taken straight from the report. Successes are added up from
 the recipes, because the report also counts migrations with no recorded outcome as successful.
 
-- **Migration Status** — successes, failures and, as **Not Reported**, migrations with no recorded
+- **Migration Status** — successes, failures and, as **Other**, migrations with no recorded
   outcome. Percentages are each slice's share of all migrations.
 - **Recipe Performance** — the ten recipes with the **most applications**, ordered by volume rather
   than by success rate.
