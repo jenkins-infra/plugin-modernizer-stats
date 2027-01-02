@@ -83,9 +83,16 @@ describe('MigrationTable (card-based)', () => {
     expect(viewPrButtons[0].closest('a')?.getAttribute('href')).toBe('https://github.com/test/pull/1');
   });
 
-  it('shows "No PR created" when no pullRequestUrl', () => {
-    renderTable([m('fail', 'NoPR', '2025-01-01T00-00-00')]);
+  it('shows "No PR created" when pullRequestUrl is empty', () => {
+    renderTable([m('fail', 'NoPR', '2025-07-01T00-00-00', { pullRequestUrl: '' })]);
     expect(screen.getByText('No PR created')).toBeDefined();
+    expect(screen.queryByText('PR not recorded')).toBeNull();
+  });
+
+  it('shows "PR not recorded" when the record has no pullRequestUrl', () => {
+    renderTable([m(undefined, 'OldRecord', '2025-06-13T15-07-43')]);
+    expect(screen.getByText('PR not recorded')).toBeDefined();
+    expect(screen.queryByText('No PR created')).toBeNull();
   });
 
   it('renders tags as chips in migration cards', () => {
