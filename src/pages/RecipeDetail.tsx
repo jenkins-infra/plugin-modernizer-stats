@@ -5,6 +5,7 @@ import Button from '@mui/material/Button';
 import { alpha } from '@mui/material/styles';
 import ArrowBackOutlined from '@mui/icons-material/ArrowBackOutlined';
 import { useRecipeData } from '../hooks/useMetadata';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { computeSuccessRate, getRateTier, shortRecipeName } from '../util/recipeStatus';
 import { colors, rateTierColorMap } from '../theme';
 import { SkeletonDetail } from '../components/common/Skeleton';
@@ -154,6 +155,7 @@ export default function RecipeDetail() {
   const navigate = useNavigate();
   const recipeId = safeDecode(id ?? '');
   const { data: recipe, error, loading } = useRecipeData(recipeId);
+  useDocumentTitle(recipe ? shortRecipeName(recipe.recipeId) : recipeId ? shortRecipeName(recipeId) : 'Recipe');
 
   const backButton = (
     <Button

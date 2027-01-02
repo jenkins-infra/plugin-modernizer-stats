@@ -1,7 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import type { PluginReport, Migration } from '../../src/types';
 
 vi.mock('../../src/lib/dataClient', () => ({
@@ -229,5 +229,122 @@ describe('PluginList', () => {
     expect(screen.queryByText('BlazeMeterJenkinsPlugin')).toBeNull();
     expect(screen.queryByText('CustomHistory')).toBeNull();
     console.log(`  Mostly Passed: absint-a3 (7/8 success, 1 fail -> blue)`);
+  });
+
+  it('initializes search and status filter from URL query params', async () => {
+    mockClient.getAllPlugins.mockResolvedValue({ ok: true, data: mockPlugins });
+
+    render(
+      <MemoryRouter initialEntries={['/plugins?q=absint&status=blue']}>
+        <PluginList />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('absint-a3')).toBeDefined();
+    });
+
+    expect((screen.getByPlaceholderText('Search a plugin…') as HTMLInputElement).value).toBe('absint');
+    expect(screen.queryByText('BlazeMeterJenkinsPlugin')).toBeNull();
+    expect(screen.queryByText('CustomHistory')).toBeNull();
+  });
+
+  it('falls back to "all" and removes invalid/default params from the URL', async () => {
+    mockClient.getAllPlugins.mockResolvedValue({ ok: true, data: mockPlugins });
+
+    function LocationProbe() {
+      const location = useLocation();
+      return <div data-testid="location-search">{location.search}</div>;
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/plugins?status=invalid&sort=name&q=']}>
+        <PluginList />
+        <LocationProbe />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('BlazeMeterJenkinsPlugin')).toBeDefined();
+    });
+
+    expect(screen.getByText('CustomHistory')).toBeDefined();
+    expect(screen.getByText('absint-a3')).toBeDefined();
+    await waitFor(() => {
+      expect(screen.getByTestId('location-search').textContent).toBe('');
+    });
+  });
+
+  it('sorts plugins by most migrations, most failures, and recently updated via URL param', async () => {
+    mockClient.getAllPlugins.mockResolvedValue({ ok: true, data: mockPlugins });
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/plugins?sort=migrations-desc']}>
+        <PluginList />
+      </MemoryRouter>
+    );
+    await waitFor(() => expect(screen.getByText('absint-a3')).toBeDefined());
+    let text = screen.getByTestId('virtual-list').textContent ?? '';
+    expect(text.indexOf('absint-a3')).toBeLessThan(text.indexOf('BlazeMeterJenkinsPlugin'));
+    unmount();
+
+    const { unmount: unmountFail } = render(
+      <MemoryRouter initialEntries={['/plugins?sort=failures-desc']}>
+        <PluginList />
+      </MemoryRouter>
+    );
+    await waitFor(() => expect(screen.getByText('CustomHistory')).toBeDefined());
+    text = screen.getByTestId('virtual-list').textContent ?? '';
+    expect(text.indexOf('CustomHistory')).toBeLessThan(text.indexOf('absint-a3'));
+    expect(text.indexOf('absint-a3')).toBeLessThan(text.indexOf('BlazeMeterJenkinsPlugin'));
+    unmountFail();
+
+    render(
+      <MemoryRouter initialEntries={['/plugins?sort=latest-desc']}>
+        <PluginList />
+      </MemoryRouter>
+    );
+    await waitFor(() => expect(screen.getByText('CustomHistory')).toBeDefined());
+    text = screen.getByTestId('virtual-list').textContent ?? '';
+    expect(text.indexOf('CustomHistory')).toBeLessThan(text.indexOf('BlazeMeterJenkinsPlugin'));
+    expect(text.indexOf('BlazeMeterJenkinsPlugin')).toBeLessThan(text.indexOf('absint-a3'));
+  });
+
+  it('syncs search state when the URL q param changes externally', async () => {
+    mockClient.getAllPlugins.mockResolvedValue({ ok: true, data: mockPlugins });
+
+    function NavHelper() {
+      const navigate = useNavigate();
+      const location = useLocation();
+      return (
+        <>
+          <button type="button" onClick={() => navigate('/plugins?q=Custom')}>
+            Go Custom
+          </button>
+          <div data-testid="location-search">{location.search}</div>
+        </>
+      );
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/plugins?q=absint']}>
+        <PluginList />
+        <NavHelper />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('absint-a3')).toBeDefined();
+    });
+    expect((screen.getByPlaceholderText('Search a plugin…') as HTMLInputElement).value).toBe('absint');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Go Custom' }));
+
+    await waitFor(() => {
+      expect((screen.getByPlaceholderText('Search a plugin…') as HTMLInputElement).value).toBe('Custom');
+    });
+    expect(screen.getByText('CustomHistory')).toBeDefined();
+    expect(screen.queryByText('absint-a3')).toBeNull();
+    expect(screen.getByTestId('location-search').textContent).toBe('?q=Custom');
   });
 });

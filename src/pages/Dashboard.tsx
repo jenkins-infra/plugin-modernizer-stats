@@ -1,8 +1,10 @@
 import { useMemo, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import Box from '@mui/material/Box';
 import Skeleton from '@mui/material/Skeleton';
 import { colors } from '../theme';
 import { useSummary } from '../hooks/useMetadata';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import ErrorBanner from '../components/common/ErrorBanner';
 import {
   DataFreshnessBanner,
@@ -14,6 +16,8 @@ import {
 } from '../components/dashboard';
 
 export default function Dashboard() {
+  useDocumentTitle('Dashboard');
+  const navigate = useNavigate();
   const { data, error, loading } = useSummary();
 
   const overview = data?.overview ?? null;
@@ -49,16 +53,17 @@ export default function Dashboard() {
     };
   }, [overview]);
 
+  const topRecipes = useMemo(() => [...recipesStats].sort((a, b) => b.total - a.total).slice(0, 10), [recipesStats]);
+
   const topRecipesOption = useMemo(() => {
-    if (recipesStats.length === 0) return {};
-    const sorted = [...recipesStats].sort((a, b) => b.total - a.total).slice(0, 10);
+    if (topRecipes.length === 0) return {};
     return {
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
       grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
       xAxis: { type: 'value', axisLabel: { color: colors.text.muted } },
       yAxis: {
         type: 'category',
-        data: sorted.map((r) => r.recipeId.split('.').pop() ?? r.recipeId),
+        data: topRecipes.map((r) => r.recipeId.split('.').pop() ?? r.recipeId),
         axisLabel: { color: colors.text.muted, width: 160, overflow: 'truncate' },
       },
       series: [
@@ -66,19 +71,31 @@ export default function Dashboard() {
           name: 'Success',
           type: 'bar',
           stack: 'total',
-          data: sorted.map((r) => r.success),
+          cursor: 'pointer',
+          data: topRecipes.map((r) => r.success),
           itemStyle: { color: colors.success.light },
         },
         {
           name: 'Failures',
           type: 'bar',
           stack: 'total',
-          data: sorted.map((r) => r.fail),
+          cursor: 'pointer',
+          data: topRecipes.map((r) => r.fail),
           itemStyle: { color: colors.error.light },
         },
       ],
     };
-  }, [recipesStats]);
+  }, [topRecipes]);
+
+  const topRecipesOnEvents = useMemo(
+    () => ({
+      click: (params: { dataIndex?: number }) => {
+        const recipe = params.dataIndex !== undefined ? topRecipes[params.dataIndex] : undefined;
+        if (recipe) navigate(`/recipes/${encodeURIComponent(recipe.recipeId)}`);
+      },
+    }),
+    [topRecipes, navigate]
+  );
 
   const timelineOption = useMemo(() => {
     if (!data?.timeline || data.timeline.length === 0) return null;
@@ -185,7 +202,11 @@ export default function Dashboard() {
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
       <DataFreshnessBanner generatedAt={data.generatedAt} />
       <StatCards overview={overview} />
-      <ChartsRow migrationStatusOption={migrationStatusOption} topRecipesOption={topRecipesOption} />
+      <ChartsRow
+        migrationStatusOption={migrationStatusOption}
+        topRecipesOption={topRecipesOption}
+        topRecipesOnEvents={topRecipesOnEvents}
+      />
       <TimelineTags timelineOption={timelineOption} tagsOption={tagsOption} />
       <TopFailingRecipes recipes={topFailingRecipes} />
       <FooterSummary successRate={successRate} recipesCount={recipesStats.length} pullRequests={data.pullRequests} />
