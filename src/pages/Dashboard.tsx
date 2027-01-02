@@ -79,6 +79,13 @@ export default function Dashboard() {
           data: sorted.map((r) => r.fail),
           itemStyle: { color: colors.error.light },
         },
+        {
+          name: 'Other',
+          type: 'bar',
+          stack: 'total',
+          data: sorted.map((r) => Math.max(0, r.total - r.success - r.fail)),
+          itemStyle: { color: colors.neutral },
+        },
       ],
     };
   }, [recipesStats]);

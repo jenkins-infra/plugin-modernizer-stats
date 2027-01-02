@@ -160,6 +160,24 @@ describe('Dashboard', () => {
     console.log(`  Dashboard : ${charts.length} ECharts components rendered`);
   });
 
+  it('stacks runs without a recorded outcome as Other in Recipe Performance', async () => {
+    renderDashboard();
+
+    const charts = await screen.findAllByTestId('echarts-mock');
+    const performance = charts
+      .map((chart) => JSON.parse(chart.getAttribute('data-option')!))
+      .find((option) => option.yAxis?.type === 'category');
+
+    expect(performance).toMatchObject({
+      yAxis: { data: ['SetupJenkinsfile', 'AddCodeOwner'] },
+      series: [
+        { name: 'Success', stack: 'total', data: [102, 11] },
+        { name: 'Failures', stack: 'total', data: [522, 1] },
+        { name: 'Other', stack: 'total', data: [0, 1] },
+      ],
+    });
+  });
+
   it.each([
     { successfulMigrations: 814, expected: ['Success', 'Failed', 'Other'] },
     { successfulMigrations: 864, expected: ['Success', 'Failed'] },

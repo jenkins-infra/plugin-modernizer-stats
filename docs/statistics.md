@@ -22,8 +22,8 @@ the recipes, because the report also counts migrations with no recorded outcome 
 
 - **Migration Status** — successes, failures and, as **Other**, migrations with no recorded
   outcome. Percentages are each slice's share of all migrations.
-- **Recipe Performance** — the ten recipes with the **most applications**, ordered by volume rather
-  than by success rate.
+- **Recipe Performance** — the ten recipes with the **most applications**, ordered by volume.
+  Each bar includes successes, failures and applications with no recorded outcome (**Other**).
 - **Migration Timeline** — successes and failures per month. Months with no migrations show as empty.
 - **Migration Tags** — how often each tag appears. A migration can carry several, so the counts add up
   to more than the number of migrations.
