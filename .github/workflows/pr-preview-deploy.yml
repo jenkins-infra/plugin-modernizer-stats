@@ -30,6 +30,8 @@ jobs:
       pr-head-branch: ${{ steps.verify.outputs.pr-head-branch }}
       build-artifact-id: ${{ steps.verify.outputs.build-artifact-id }}
       producer-run-id: ${{ steps.verify.outputs.producer-run-id }}
+      producer-run-attempt: ${{ steps.verify.outputs.producer-run-attempt }}
+      ci-workflow-id: ${{ steps.verify.outputs.ci-workflow-id }}
     steps:
       - name: Resolve PR identity and verify CI and build artifact provenance
         id: verify
@@ -163,36 +165,37 @@ jobs:
               return;
             }
 
-            // Require both 'build' and 'build-preview' jobs in this exact CI run attempt to succeed
-            let ciAttemptJobs;
+            // Evaluate the latest execution of each job across attempts so partial reruns succeed
+            // while still requiring exactly one successful 'build' and one successful 'build-preview'.
+            let ciLatestJobs;
             try {
-              ciAttemptJobs = await github.paginate(
-                github.rest.actions.listJobsForWorkflowRunAttempt,
+              ciLatestJobs = await github.paginate(
+                github.rest.actions.listJobsForWorkflowRun,
                 {
                   owner: context.repo.owner,
                   repo: context.repo.repo,
                   run_id: wr.id,
-                  attempt_number: wr.run_attempt,
+                  filter: 'latest',
                   per_page: 100,
                 }
               );
             } catch (err) {
-              core.setFailed(`Failed to list jobs for CI run ${wr.id} attempt ${wr.run_attempt}: ${err.message}`);
+              core.setFailed(`Failed to list latest jobs for CI run ${wr.id}: ${err.message}`);
               return;
             }
 
-            if (!Array.isArray(ciAttemptJobs) || ciAttemptJobs.length !== 2) {
+            if (!Array.isArray(ciLatestJobs) || ciLatestJobs.length !== 2) {
               core.setFailed(
-                `Expected exactly 2 jobs ('build' and 'build-preview') in CI run ${wr.id} attempt ${wr.run_attempt}, found ${Array.isArray(ciAttemptJobs) ? ciAttemptJobs.length : 'invalid'}.`
+                `Expected exactly 2 jobs ('build' and 'build-preview') in latest jobs of CI run ${wr.id}, found ${Array.isArray(ciLatestJobs) ? ciLatestJobs.length : 'invalid'}.`
               );
               return;
             }
 
-            const buildJobMatches = ciAttemptJobs.filter(j => j && j.name === 'build');
-            const previewJobMatches = ciAttemptJobs.filter(j => j && j.name === 'build-preview');
+            const buildJobMatches = ciLatestJobs.filter(j => j && j.name === 'build');
+            const previewJobMatches = ciLatestJobs.filter(j => j && j.name === 'build-preview');
             if (buildJobMatches.length !== 1 || previewJobMatches.length !== 1) {
               core.setFailed(
-                `Unexpected job set in CI run ${wr.id} attempt ${wr.run_attempt}: build=${buildJobMatches.length}, build-preview=${previewJobMatches.length}.`
+                `Unexpected latest job set in CI run ${wr.id}: build=${buildJobMatches.length}, build-preview=${previewJobMatches.length}.`
               );
               return;
             }
@@ -207,6 +210,27 @@ jobs:
             ) {
               core.setFailed(
                 `CI jobs did not both succeed cleanly (build=${ciBuildJob.status}/${ciBuildJob.conclusion}, build-preview=${previewBuildJob.status}/${previewBuildJob.conclusion}).`
+              );
+              return;
+            }
+
+            for (const job of [ciBuildJob, previewBuildJob]) {
+              if (job.run_attempt !== undefined) {
+                if (!Number.isSafeInteger(job.run_attempt) || job.run_attempt < 1 || job.run_attempt > wr.run_attempt) {
+                  core.setFailed(
+                    `Job '${job.name}' in CI run ${wr.id} has invalid run_attempt=${job.run_attempt} for triggering run_attempt=${wr.run_attempt}.`
+                  );
+                  return;
+                }
+              }
+            }
+            if (
+              Number.isSafeInteger(ciBuildJob.run_attempt) &&
+              Number.isSafeInteger(previewBuildJob.run_attempt) &&
+              Math.max(ciBuildJob.run_attempt, previewBuildJob.run_attempt) !== wr.run_attempt
+            ) {
+              core.setFailed(
+                `Latest jobs in CI run ${wr.id} do not align with triggering run_attempt=${wr.run_attempt} (build=${ciBuildJob.run_attempt}, build-preview=${previewBuildJob.run_attempt}).`
               );
               return;
             }
@@ -544,6 +568,8 @@ jobs:
             core.setOutput('pr-head-branch', headBranch);
             core.setOutput('build-artifact-id', String(buildArt.id));
             core.setOutput('producer-run-id', String(wr.id));
+            core.setOutput('producer-run-attempt', String(wr.run_attempt));
+            core.setOutput('ci-workflow-id', String(expectedCiWf.id));
             console.log(
               `Prepared PR #${prNumber}: should-deploy='true', ciRun=${wr.id}, artifact=${buildArt.id}`
             );
@@ -575,13 +601,34 @@ jobs:
           EXPECTED_SHA: ${{ needs.prepare.outputs.pr-head-sha }}
           EXPECTED_HEAD_REPO: ${{ needs.prepare.outputs.pr-head-repo }}
           EXPECTED_HEAD_BRANCH: ${{ needs.prepare.outputs.pr-head-branch }}
+          EXPECTED_RUN_ID: ${{ needs.prepare.outputs.producer-run-id }}
+          EXPECTED_RUN_ATTEMPT: ${{ needs.prepare.outputs.producer-run-attempt }}
+          CI_WORKFLOW_ID: ${{ needs.prepare.outputs.ci-workflow-id }}
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           script: |
             const prNumber = Number(process.env.EXPECTED_PR);
             const expectedSha = (process.env.EXPECTED_SHA || '').toLowerCase();
+            const expectedRunId = Number(process.env.EXPECTED_RUN_ID);
+            const expectedRunAttempt = Number(process.env.EXPECTED_RUN_ATTEMPT);
+            const ciWorkflowId = Number(process.env.CI_WORKFLOW_ID);
             const expectedRepo = `${context.repo.owner}/${context.repo.repo}`;
             const expectedBaseBranch = (context.payload.repository && context.payload.repository.default_branch) || 'main';
+
+            if (
+              !Number.isSafeInteger(expectedRunId) ||
+              expectedRunId <= 0 ||
+              !Number.isSafeInteger(expectedRunAttempt) ||
+              expectedRunAttempt < 1 ||
+              expectedRunAttempt > 20 ||
+              !Number.isSafeInteger(ciWorkflowId) ||
+              ciWorkflowId <= 0
+            ) {
+              core.setFailed(
+                `Invalid CI run metadata in preflight: runId='${process.env.EXPECTED_RUN_ID}', attempt='${process.env.EXPECTED_RUN_ATTEMPT}', workflowId='${process.env.CI_WORKFLOW_ID}'.`
+              );
+              return;
+            }
 
             const { data: pr } = await github.rest.pulls.get({
               owner: context.repo.owner,
@@ -618,8 +665,80 @@ jobs:
               return;
             }
 
+            // Re-query CI workflow runs for the head SHA right before deploying so queued
+            // deployments cannot publish artifacts from superseded or failed reruns.
+            let ciRuns;
+            try {
+              ciRuns = await github.paginate(
+                github.rest.actions.listWorkflowRuns,
+                {
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  workflow_id: ciWorkflowId,
+                  head_sha: expectedSha,
+                  event: 'pull_request',
+                  per_page: 100,
+                }
+              );
+            } catch (err) {
+              core.setFailed(`Failed to query CI workflow runs for SHA ${expectedSha}: ${err.message}`);
+              return;
+            }
+
+            const matchingCiRuns = (Array.isArray(ciRuns) ? ciRuns : []).filter(
+              r =>
+                r &&
+                Number.isSafeInteger(r.id) &&
+                r.id > 0 &&
+                r.workflow_id === ciWorkflowId &&
+                r.event === 'pull_request' &&
+                (r.head_sha || '').toLowerCase() === expectedSha &&
+                (!r.head_repository || !r.head_repository.full_name || r.head_repository.full_name === process.env.EXPECTED_HEAD_REPO) &&
+                (!r.head_branch || r.head_branch === process.env.EXPECTED_HEAD_BRANCH)
+            );
+
+            const triggeringRun = matchingCiRuns.find(r => r.id === expectedRunId);
+            if (!triggeringRun) {
+              core.info(`Triggering CI run ${expectedRunId} for SHA ${expectedSha} was not found. Skipping stale deployment.`);
+              core.setOutput('deploy-ready', 'false');
+              return;
+            }
+
+            const latestRun = matchingCiRuns.reduce((best, candidate) => {
+              const bestMs = best.created_at ? Date.parse(best.created_at) : NaN;
+              const candMs = candidate.created_at ? Date.parse(candidate.created_at) : NaN;
+              if (Number.isFinite(bestMs) && Number.isFinite(candMs) && candMs !== bestMs) {
+                return candMs > bestMs ? candidate : best;
+              }
+              return candidate.id > best.id ? candidate : best;
+            });
+
+            if (latestRun.id !== expectedRunId) {
+              core.info(
+                `CI run ${expectedRunId} is no longer the latest CI run for SHA ${expectedSha} (latest run: ${latestRun.id}, status=${latestRun.status}, conclusion=${latestRun.conclusion}). Skipping stale deployment.`
+              );
+              core.setOutput('deploy-ready', 'false');
+              return;
+            }
+
+            if (latestRun.run_attempt !== expectedRunAttempt) {
+              core.info(
+                `CI run ${expectedRunId} attempt ${expectedRunAttempt} is no longer the latest attempt (latest attempt: ${latestRun.run_attempt}, status=${latestRun.status}, conclusion=${latestRun.conclusion}). Skipping stale deployment.`
+              );
+              core.setOutput('deploy-ready', 'false');
+              return;
+            }
+
+            if (latestRun.status !== 'completed' || latestRun.conclusion !== 'success') {
+              core.info(
+                `Latest CI run ${expectedRunId} attempt ${expectedRunAttempt} is ${latestRun.status}/${latestRun.conclusion} (expected completed/success). Skipping deployment.`
+              );
+              core.setOutput('deploy-ready', 'false');
+              return;
+            }
+
             core.setOutput('deploy-ready', 'true');
-            console.log(`Preflight passed for PR #${prNumber} at SHA ${liveSha}`);
+            console.log(`Preflight passed for PR #${prNumber} at SHA ${liveSha} (run=${expectedRunId}, attempt=${expectedRunAttempt})`);
 
       # Checkout only the trusted default branch so rossjrw/pr-preview-action
       # has git repository context; never checkout or run PR-controlled code.

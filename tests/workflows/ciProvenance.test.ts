@@ -206,8 +206,10 @@ function makeBuildArtifact(runId: number, overrides: Record<string, unknown> = {
 interface PrepareHarnessOptions {
   ciRunOverrides?: Record<string, unknown> | null;
   workflowPayload?: Record<string, unknown>;
+  latestJobs?: Array<Record<string, unknown>>;
   attemptsJobs?: Record<number, Array<Record<string, unknown>>>;
   attemptJobErrors?: Record<number, string>;
+  listJobsError?: string;
   artifacts?: Array<Record<string, unknown>>;
   repoWorkflows?: Array<Record<string, unknown>>;
   prsByNumber?: Record<number, Record<string, unknown>>;
@@ -225,6 +227,8 @@ async function runPrepareStep(options: PrepareHarnessOptions = {}) {
   const attemptsJobs: Record<number, Array<Record<string, unknown>>> = options.attemptsJobs ?? {
     1: [makeCiBuildJob(), makeBuildPreviewJob()],
   };
+  const attemptNumber = Number(ciRun && ciRun.run_attempt ? ciRun.run_attempt : 1);
+  const latestJobs = options.latestJobs ?? attemptsJobs[attemptNumber] ?? [makeCiBuildJob(), makeBuildPreviewJob()];
 
   const artifacts = options.artifacts ?? [makeBuildArtifact(ciRun ? (ciRun.id as number) : 4001)];
 
@@ -262,13 +266,16 @@ async function runPrepareStep(options: PrepareHarnessOptions = {}) {
       if (fn === github.rest.actions.listRepoWorkflows) {
         return repoWorkflows;
       }
-      if (fn === github.rest.actions.listJobsForWorkflowRunAttempt) {
+      if (fn === github.rest.actions.listJobsForWorkflowRun) {
         listJobsCalls++;
-        const attempt = Number(params.attempt_number);
-        if (options.attemptJobErrors && options.attemptJobErrors[attempt]) {
-          throw new Error(options.attemptJobErrors[attempt]);
+        expect(params.filter).toBe('latest');
+        if (options.listJobsError) {
+          throw new Error(options.listJobsError);
         }
-        return attemptsJobs[attempt] ?? [];
+        if (options.attemptJobErrors && options.attemptJobErrors[attemptNumber]) {
+          throw new Error(options.attemptJobErrors[attemptNumber]);
+        }
+        return latestJobs;
       }
       if (fn === github.rest.actions.listWorkflowRunArtifacts) {
         listWorkflowRunArtifactsCalls++;
@@ -298,7 +305,7 @@ async function runPrepareStep(options: PrepareHarnessOptions = {}) {
       },
       actions: {
         listRepoWorkflows: async () => ({ data: { workflows: repoWorkflows } }),
-        listJobsForWorkflowRunAttempt: async () => ({ data: { jobs: [] } }),
+        listJobsForWorkflowRun: async () => ({ data: { jobs: latestJobs } }),
         listWorkflowRunArtifacts: async () => ({ data: artifacts }),
       },
     },
@@ -400,18 +407,25 @@ async function runDownloadBuildStep(
 
 async function runPreflightStep(options: {
   pr?: Record<string, unknown>;
+  ciRuns?: Array<Record<string, unknown>>;
+  listWorkflowRunsError?: string;
   expectedPr?: string;
   expectedSha?: string;
   expectedHeadRepo?: string;
   expectedHeadBranch?: string;
+  expectedRunId?: string;
+  expectedRunAttempt?: string;
+  ciWorkflowId?: string;
 }) {
   const workflowYaml = readFileSync(DEPLOY_PREVIEW_PATH, 'utf8');
   const script = extractPreflightScript(workflowYaml);
 
   const pr = options.pr ?? makePr();
+  const ciRuns = options.ciRuns ?? [makeCiRun(4001)];
   const failures: string[] = [];
   const outputs: Record<string, string> = {};
   const infos: string[] = [];
+  let listWorkflowRunsCalls = 0;
 
   const core = {
     setFailed: (msg: string) => {
@@ -426,9 +440,23 @@ async function runPreflightStep(options: {
   };
 
   const github = {
+    paginate: async (fn: unknown, params: Record<string, unknown>) => {
+      if (fn === github.rest.actions.listWorkflowRuns) {
+        listWorkflowRunsCalls++;
+        expect(params.event).toBe('pull_request');
+        if (options.listWorkflowRunsError) {
+          throw new Error(options.listWorkflowRunsError);
+        }
+        return ciRuns;
+      }
+      throw new Error(`Unexpected paginate endpoint with params: ${JSON.stringify(params)}`);
+    },
     rest: {
       pulls: {
         get: async () => ({ data: pr }),
+      },
+      actions: {
+        listWorkflowRuns: async () => ({ data: { workflow_runs: ciRuns } }),
       },
     },
   };
@@ -448,13 +476,16 @@ async function runPreflightStep(options: {
       EXPECTED_SHA: options.expectedSha ?? HEAD_SHA,
       EXPECTED_HEAD_REPO: options.expectedHeadRepo ?? 'jenkins-infra/plugin-modernizer-stats',
       EXPECTED_HEAD_BRANCH: options.expectedHeadBranch ?? 'issue-87-pr',
+      EXPECTED_RUN_ID: options.expectedRunId ?? '4001',
+      EXPECTED_RUN_ATTEMPT: options.expectedRunAttempt ?? '1',
+      CI_WORKFLOW_ID: options.ciWorkflowId ?? String(CI_WORKFLOW_ID),
     },
   };
 
   const fn = new AsyncFunction('process', 'console', 'core', 'github', 'context', script);
   await fn(fakeProcess, { log: () => {} }, core, github, context);
 
-  return { failures, outputs, infos };
+  return { failures, outputs, infos, listWorkflowRunsCalls };
 }
 
 async function runCleanupVerifyStep(
@@ -585,6 +616,8 @@ describe('pr-preview-deploy.yml CI workflow_run provenance, job, and artifact se
       'pr-head-branch': 'issue-87-pr',
       'build-artifact-id': '9001',
       'producer-run-id': '4001',
+      'producer-run-attempt': '1',
+      'ci-workflow-id': String(CI_WORKFLOW_ID),
     });
     expect(res.listJobsCalls).toBe(1);
     expect(res.listWorkflowRunArtifactsCalls).toBe(1);
@@ -758,6 +791,86 @@ describe('pr-preview-deploy.yml CI workflow_run provenance, job, and artifact se
       expect(badAttemptRes.failures[0]).toContain('has invalid run_attempt');
       expect(badAttemptRes.listJobsCalls).toBe(0);
     }
+  });
+
+  it('supports partial reruns via latest job evaluations while preserving attempt and artifact timestamp checks', async () => {
+    // Case 1: build succeeded in attempt 1, build-preview failed in attempt 1 and was partially re-run in attempt 2
+    const partialBuildPreviewRerun = await runPrepareStep({
+      ciRunOverrides: { run_attempt: 2 },
+      latestJobs: [
+        makeCiBuildJob({
+          run_attempt: 1,
+          started_at: '2026-12-28T09:58:10Z',
+          completed_at: '2026-12-28T10:00:00Z',
+        }),
+        makeBuildPreviewJob({
+          run_attempt: 2,
+          started_at: '2026-12-28T10:05:00Z',
+          completed_at: '2026-12-28T10:05:40Z',
+        }),
+      ],
+      artifacts: [makeBuildArtifact(4001, { created_at: '2026-12-28T10:05:35Z' })],
+    });
+    expect(partialBuildPreviewRerun.failures).toEqual([]);
+    expect(partialBuildPreviewRerun.outputs['should-deploy']).toBe('true');
+    expect(partialBuildPreviewRerun.outputs['producer-run-attempt']).toBe('2');
+
+    // Stale artifact predating attempt 2 build-preview start is still rejected
+    const staleAttempt1Artifact = await runPrepareStep({
+      ciRunOverrides: { run_attempt: 2 },
+      latestJobs: [
+        makeCiBuildJob({ run_attempt: 1 }),
+        makeBuildPreviewJob({
+          run_attempt: 2,
+          started_at: '2026-12-28T10:05:00Z',
+          completed_at: '2026-12-28T10:05:40Z',
+        }),
+      ],
+      artifacts: [makeBuildArtifact(4001, { created_at: '2026-12-28T10:00:38Z' })],
+    });
+    expect(staleAttempt1Artifact.failures).toHaveLength(1);
+    expect(staleAttempt1Artifact.failures[0]).toContain('predates current build-preview start');
+
+    // Case 2: build-preview succeeded in attempt 1 and only build was partially re-run in attempt 2
+    const partialBuildOnlyRerun = await runPrepareStep({
+      ciRunOverrides: { run_attempt: 2 },
+      latestJobs: [
+        makeCiBuildJob({
+          run_attempt: 2,
+          started_at: '2026-12-28T10:05:00Z',
+          completed_at: '2026-12-28T10:06:00Z',
+        }),
+        makeBuildPreviewJob({
+          run_attempt: 1,
+          started_at: '2026-12-28T10:00:05Z',
+          completed_at: '2026-12-28T10:00:40Z',
+        }),
+      ],
+      artifacts: [makeBuildArtifact(4001, { created_at: '2026-12-28T10:00:38Z' })],
+    });
+    expect(partialBuildOnlyRerun.failures).toEqual([]);
+    expect(partialBuildOnlyRerun.outputs['should-deploy']).toBe('true');
+
+    // Fails closed if latest jobs contain a higher run_attempt than triggering wr.run_attempt
+    const futureJobAttempt = await runPrepareStep({
+      ciRunOverrides: { run_attempt: 2 },
+      latestJobs: [makeCiBuildJob({ run_attempt: 2 }), makeBuildPreviewJob({ run_attempt: 3 })],
+    });
+    expect(futureJobAttempt.failures).toHaveLength(1);
+    expect(futureJobAttempt.failures[0]).toContain('invalid run_attempt=3');
+
+    // Fails closed if neither latest job matches wr.run_attempt
+    const misalignedAttempts = await runPrepareStep({
+      ciRunOverrides: { run_attempt: 2 },
+      latestJobs: [makeCiBuildJob({ run_attempt: 1 }), makeBuildPreviewJob({ run_attempt: 1 })],
+    });
+    expect(misalignedAttempts.failures).toHaveLength(1);
+    expect(misalignedAttempts.failures[0]).toContain('do not align with triggering run_attempt=2');
+
+    // Fails closed if listJobsForWorkflowRun errors
+    const listErr = await runPrepareStep({ listJobsError: 'API rate limit' });
+    expect(listErr.failures).toHaveLength(1);
+    expect(listErr.failures[0]).toContain('Failed to list latest jobs for CI run 4001');
   });
 
   it('skips cleanly when PR already closed and fails closed on ambiguity or non-default base', async () => {
@@ -1243,6 +1356,84 @@ describe('CI checkout SHA, deploy preflight, and cleanup runtime checks', () => 
     expect(headBranchChanged.failures).toHaveLength(1);
     expect(headBranchChanged.failures[0]).toContain('head repository/branch changed unexpectedly');
     expect(headBranchChanged.outputs['deploy-ready']).toBeUndefined();
+  });
+
+  it('skips queued deploy-preview safely when triggering CI run or attempt is superseded, running, or failed', async () => {
+    // Superseding CI run created for same head SHA (even if still in_progress or failed or succeeded)
+    for (const newerState of [
+      { status: 'in_progress', conclusion: null },
+      { status: 'completed', conclusion: 'failure' },
+      { status: 'completed', conclusion: 'success' },
+    ]) {
+      const supersededByNewRun = await runPreflightStep({
+        ciRuns: [
+          makeCiRun(4001, { created_at: '2026-12-28T09:58:00Z', run_attempt: 1 }),
+          makeCiRun(4002, { created_at: '2026-12-28T10:02:00Z', run_attempt: 1, ...newerState }),
+        ],
+      });
+      expect(supersededByNewRun.failures).toEqual([]);
+      expect(supersededByNewRun.outputs['deploy-ready']).toBe('false');
+      expect(supersededByNewRun.infos.some((m) => m.includes('no longer the latest CI run'))).toBe(true);
+    }
+
+    // Same CI run ID re-run to a newer run_attempt while queued (in_progress, failure, or success)
+    for (const attemptState of [
+      { status: 'in_progress', conclusion: null },
+      { status: 'completed', conclusion: 'failure' },
+      { status: 'completed', conclusion: 'success' },
+    ]) {
+      const supersededByAttempt = await runPreflightStep({
+        expectedRunId: '4001',
+        expectedRunAttempt: '1',
+        ciRuns: [makeCiRun(4001, { run_attempt: 2, ...attemptState })],
+      });
+      expect(supersededByAttempt.failures).toEqual([]);
+      expect(supersededByAttempt.outputs['deploy-ready']).toBe('false');
+      expect(supersededByAttempt.infos.some((m) => m.includes('no longer the latest attempt'))).toBe(true);
+    }
+
+    // Triggering CI run itself is no longer completed/success
+    const degradedTriggerRun = await runPreflightStep({
+      ciRuns: [makeCiRun(4001, { run_attempt: 1, status: 'completed', conclusion: 'cancelled' })],
+    });
+    expect(degradedTriggerRun.failures).toEqual([]);
+    expect(degradedTriggerRun.outputs['deploy-ready']).toBe('false');
+    expect(degradedTriggerRun.infos.some((m) => m.includes('completed/cancelled'))).toBe(true);
+
+    // Triggering CI run missing from head_sha run list skips safely
+    const missingTriggerRun = await runPreflightStep({
+      ciRuns: [],
+    });
+    expect(missingTriggerRun.failures).toEqual([]);
+    expect(missingTriggerRun.outputs['deploy-ready']).toBe('false');
+    expect(missingTriggerRun.infos.some((m) => m.includes('was not found'))).toBe(true);
+
+    // Unrelated workflow or different fork repo run sharing commit SHA is ignored; current partial rerun attempt 2 deploys
+    const partialRerunOk = await runPreflightStep({
+      expectedRunId: '4001',
+      expectedRunAttempt: '2',
+      ciRuns: [
+        makeCiRun(4001, { run_attempt: 2, status: 'completed', conclusion: 'success' }),
+        makeCiRun(4999, { workflow_id: 9999, created_at: '2026-12-28T10:10:00Z' }),
+        makeCiRun(5000, {
+          head_repository: { id: 777777, full_name: 'other/fork', owner: { login: 'other' } },
+          created_at: '2026-12-28T10:11:00Z',
+        }),
+      ],
+    });
+    expect(partialRerunOk.failures).toEqual([]);
+    expect(partialRerunOk.outputs['deploy-ready']).toBe('true');
+
+    // Fails closed on invalid preflight run metadata or API error
+    const invalidMeta = await runPreflightStep({ expectedRunAttempt: '0' });
+    expect(invalidMeta.failures).toHaveLength(1);
+    expect(invalidMeta.failures[0]).toContain('Invalid CI run metadata in preflight');
+    expect(invalidMeta.outputs['deploy-ready']).toBeUndefined();
+
+    const apiError = await runPreflightStep({ listWorkflowRunsError: 'GitHub API unavailable' });
+    expect(apiError.failures).toHaveLength(1);
+    expect(apiError.failures[0]).toContain('Failed to query CI workflow runs');
+    expect(apiError.outputs['deploy-ready']).toBeUndefined();
   });
 
   it('proceeds with cleanup when pr.head.repo is null (deleted fork) for closed and merged PRs on matching base repo', async () => {
