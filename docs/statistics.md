@@ -72,7 +72,8 @@ displays. The full id appears on hover.
 A recipe's own page adds its outcome split, including an **Other** slice for applications with no
 recorded outcome, a monthly timeline, a copy-ready `plugin-modernizer` command, and every plugin it was
 applied to. Those rows are applications, so a plugin the recipe ran against twice appears twice. A
-**Failed Plugins** table below lists the failed applications, most recent first.
+**Failed Plugins** table below lists the failed applications, most recent first. The number in each
+table's title counts every plugin once.
 
 ## Migrations are not pull requests
 

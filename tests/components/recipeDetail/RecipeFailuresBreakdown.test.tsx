@@ -47,10 +47,10 @@ function renderBreakdown(recipe: RecipeReport = migrateToJUnit5) {
 }
 
 describe('RecipeFailuresBreakdown', () => {
-  it('renders the section title with real MigrateToJUnit5 failure count', () => {
+  it('counts a plugin that failed twice once in the title', () => {
     renderBreakdown();
-    expect(screen.getByText('Failed Plugins (4)')).toBeDefined();
-    console.log('  RecipeFailuresBreakdown : "Failed Plugins (4)" for MigrateToJUnit5');
+    expect(screen.getByText('Failed Plugins (3)')).toBeDefined();
+    console.log('  RecipeFailuresBreakdown : "Failed Plugins (3)" for MigrateToJUnit5');
   });
 
   it('renders table headers', () => {
