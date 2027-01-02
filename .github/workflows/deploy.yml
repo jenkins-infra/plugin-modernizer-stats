@@ -3,6 +3,9 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [main]
+  schedule:
+    # The report is downloaded during the build, so redeploy daily to pick up new ones.
+    - cron: '30 2 * * *'
   workflow_dispatch:
 
 permissions:

@@ -9,7 +9,8 @@ What each page shows and how the numbers are worked out.
 `public/data/`. It is generated from the per-run records that the
 [Plugin Modernizer tool](https://github.com/jenkins-infra/plugin-modernizer-tool) pushes to
 [metadata-plugin-modernizer](https://github.com/jenkins-infra/metadata-plugin-modernizer). The site is
-static, so figures are as fresh as the last fetch — the dashboard shows the report's own timestamp.
+static, so figures are as fresh as the last fetch. It is redeployed daily to pick up new reports, and the
+dashboard shows the report's own timestamp.
 
 A **migration** is one recipe applied to one plugin on one run. A plugin normally has many, and the
 same recipe can be applied to it more than once, so migration counts are counts of records rather than
