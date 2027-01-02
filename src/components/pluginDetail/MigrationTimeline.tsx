@@ -15,10 +15,11 @@ export default function MigrationTimeline({ migrations }: MigrationTimelineProps
     const buckets = new Map<string, { success: number; fail: number }>();
 
     for (const m of migrations) {
+      if (m.migrationStatus !== 'success' && m.migrationStatus !== 'fail') continue;
       const month = m.timestamp.slice(0, 7);
       const entry = buckets.get(month) ?? { success: 0, fail: 0 };
       if (m.migrationStatus === 'success') entry.success++;
-      else if (m.migrationStatus === 'fail') entry.fail++;
+      else entry.fail++;
       buckets.set(month, entry);
     }
 
