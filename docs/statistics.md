@@ -22,7 +22,7 @@ Totals for plugins, migrations, successes and failures, all taken straight from 
 - **Migration Status** — success against failure. Percentages are each slice's share of those two.
 - **Recipe Performance** — the ten recipes with the **most applications**, ordered by volume rather
   than by success rate.
-- **Migration Timeline** — successes and failures per month.
+- **Migration Timeline** — successes and failures per month. Months with no migrations show as empty.
 - **Migration Tags** — how often each tag appears. A migration can carry several, so the counts add up
   to more than the number of migrations.
 - **Recipes with Most Failures** — up to eight recipes with their success and failure counts.

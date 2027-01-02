@@ -3,6 +3,7 @@ import Box from '@mui/material/Box';
 import Skeleton from '@mui/material/Skeleton';
 import { colors } from '../theme';
 import { useSummary } from '../hooks/useMetadata';
+import { fillMonths } from '../util/months';
 import ErrorBanner from '../components/common/ErrorBanner';
 import {
   DataFreshnessBanner,
@@ -82,13 +83,15 @@ export default function Dashboard() {
 
   const timelineOption = useMemo(() => {
     if (!data?.timeline || data.timeline.length === 0) return null;
+    const byMonth = new Map(data.timeline.map((t) => [t.month, t]));
+    const months = fillMonths([...byMonth.keys()]);
     return {
       tooltip: { trigger: 'axis' },
       legend: { bottom: '0%', textStyle: { color: colors.text.body } },
       grid: { left: '3%', right: '4%', bottom: '15%', containLabel: true },
       xAxis: {
         type: 'category',
-        data: data.timeline.map((t) => t.month),
+        data: months,
         axisLabel: { color: colors.text.muted, rotate: 45 },
       },
       yAxis: { type: 'value', axisLabel: { color: colors.text.muted } },
@@ -97,14 +100,14 @@ export default function Dashboard() {
           name: 'Success',
           type: 'bar',
           stack: 'total',
-          data: data.timeline.map((t) => t.success),
+          data: months.map((m) => byMonth.get(m)?.success ?? 0),
           itemStyle: { color: colors.success.light },
         },
         {
           name: 'Failed',
           type: 'bar',
           stack: 'total',
-          data: data.timeline.map((t) => t.fail),
+          data: months.map((m) => byMonth.get(m)?.fail ?? 0),
           itemStyle: { color: colors.error.light },
         },
       ],

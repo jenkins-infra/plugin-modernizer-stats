@@ -52,8 +52,8 @@ describe('RecipeTimeline', () => {
     render(<RecipeTimeline recipe={recipe(migrateToJUnit5Plugins)} />);
     const chart = screen.getByTestId('echarts-mock');
     const option = JSON.parse(chart.getAttribute('data-option')!);
-    expect(option.xAxis.data).toEqual(['2025-06', '2025-07', '2025-09', '2025-10']);
-    console.log('  RecipeTimeline : x-axis months [2025-06, 2025-07, 2025-09, 2025-10]');
+    expect(option.xAxis.data).toEqual(['2025-06', '2025-07', '2025-08', '2025-09', '2025-10']);
+    console.log('  RecipeTimeline : x-axis months [2025-06, 2025-07, 2025-08, 2025-09, 2025-10]');
   });
 
   it('computes correct success/fail counts per month from real data', () => {
@@ -62,9 +62,9 @@ describe('RecipeTimeline', () => {
     const option = JSON.parse(chart.getAttribute('data-option')!);
     const successSeries = option.series[0];
     const failSeries = option.series[1];
-    expect(successSeries.data).toEqual([0, 1, 0, 0]);
-    expect(failSeries.data).toEqual([0, 2, 1, 1]);
-    console.log('  RecipeTimeline : Jun s=0/f=0, Jul s=1/f=2, Sep s=0/f=1, Oct s=0/f=1');
+    expect(successSeries.data).toEqual([0, 1, 0, 0, 0]);
+    expect(failSeries.data).toEqual([0, 2, 0, 1, 1]);
+    console.log('  RecipeTimeline : Jun s=0/f=0, Jul s=1/f=2, Aug s=0/f=0, Sep s=0/f=1, Oct s=0/f=1');
   });
 
   it('uses stacked bar chart type', () => {
