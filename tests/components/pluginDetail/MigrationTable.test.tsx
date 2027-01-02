@@ -83,9 +83,16 @@ describe('MigrationTable (card-based)', () => {
     expect(viewPrButtons[0].closest('a')?.getAttribute('href')).toBe('https://github.com/test/pull/1');
   });
 
-  it('shows "No PR created" when no pullRequestUrl', () => {
-    renderTable([m('fail', 'NoPR', '2025-01-01T00-00-00')]);
+  it('shows "No PR created" when pullRequestUrl is empty', () => {
+    renderTable([m('fail', 'NoPR', '2025-07-01T00-00-00', { pullRequestUrl: '' })]);
     expect(screen.getByText('No PR created')).toBeDefined();
+    expect(screen.queryByText('PR not recorded')).toBeNull();
+  });
+
+  it('shows "PR not recorded" when the record has no pullRequestUrl', () => {
+    renderTable([m(undefined, 'OldRecord', '2025-06-13T15-07-43')]);
+    expect(screen.getByText('PR not recorded')).toBeDefined();
+    expect(screen.queryByText('No PR created')).toBeNull();
   });
 
   it('renders tags as chips in migration cards', () => {
@@ -102,6 +109,13 @@ describe('MigrationTable (card-based)', () => {
   it('renders full migration ID', () => {
     renderTable();
     expect(screen.getByText('io.jenkins.tools.pluginmodernizer.SetupJenkinsfile')).toBeDefined();
+  });
+
+  it('shows the branch icon in the same color as the branch name', () => {
+    renderTable();
+    const branchName = screen.getByText('master');
+    const branchIcon = branchName.parentElement!.querySelector('svg')!;
+    expect(getComputedStyle(branchIcon).color).toBe(getComputedStyle(branchName).color);
   });
 
   it('shows a distinct icon per outcome and does not mark missing status as failed', () => {

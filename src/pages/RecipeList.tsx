@@ -38,7 +38,7 @@ export default function RecipeList() {
 
   const filtered = useMemo(() => {
     if (!recipes) return [];
-    const needle = search.toLowerCase();
+    const needle = search.trim().toLowerCase();
     return recipes
       .filter((r) => {
         if (needle && !shortRecipeName(r.recipeId).toLowerCase().includes(needle)) return false;

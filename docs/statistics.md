@@ -17,18 +17,21 @@ of plugins.
 
 ## Dashboard
 
-Totals for plugins, migrations, successes and failures, all taken straight from the report.
+Totals for plugins, migrations and failures, taken straight from the report. Successes are added up from
+the recipes, because the report also counts migrations with no recorded outcome as successful.
 
-- **Migration Status** — success against failure. Percentages are each slice's share of those two.
+- **Migration Status** — successes, failures and, as **Other**, migrations with no recorded
+  outcome. Percentages are each slice's share of all migrations.
 - **Recipe Performance** — the ten recipes with the **most applications**, ordered by volume rather
   than by success rate.
-- **Migration Timeline** — successes and failures per month.
+- **Migration Timeline** — successes and failures per month. Months with no migrations show as empty.
 - **Migration Tags** — how often each tag appears. A migration can carry several, so the counts add up
   to more than the number of migrations.
 - **Recipes with Most Failures** — up to eight recipes with their success and failure counts.
 
 A summary line at the bottom shows the overall success rate, the number of recipes, and the pull
-request totals from the report: all, open, merged and closed.
+request totals from the report: all, open, merged and closed. The success rate leaves out migrations with
+no recorded outcome, like the recipe rates below.
 
 ## Plugins
 
@@ -72,10 +75,12 @@ displays. The full id appears on hover.
 A recipe's own page adds its outcome split, including an **Other** slice for applications with no
 recorded outcome, a monthly timeline, a copy-ready `plugin-modernizer` command, and every plugin it was
 applied to. Those rows are applications, so a plugin the recipe ran against twice appears twice. A
-**Failed Plugins** table below lists the failed applications, most recent first.
+**Failed Plugins** table below lists the failed applications, most recent first. The number in each
+table's title counts every plugin once.
 
 ## Migrations are not pull requests
 
-Re-running a recipe force-pushes to the existing pull request rather than opening a new one, so
-migration counts are higher than pull request counts. Compare the pull request totals in the dashboard's
-summary line with its migration total to see the gap.
+By default, re-running a recipe leaves an open pull request unchanged and doesn't open a new one
+(`--on-duplicate-pr` changes this), and failed runs often have no pull request, so migration counts are
+higher than pull request counts. Compare the pull request totals in the dashboard's summary line with
+its migration total to see the gap.

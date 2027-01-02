@@ -49,6 +49,8 @@ export default function RecipePluginsTable({ recipe }: RecipePluginsTableProps) 
     [recipe.plugins]
   );
 
+  const pluginCount = useMemo(() => new Set(recipe.plugins.map((p) => p.pluginName)).size, [recipe.plugins]);
+
   if (sorted.length === 0) return null;
 
   return (
@@ -62,7 +64,7 @@ export default function RecipePluginsTable({ recipe }: RecipePluginsTableProps) 
     >
       <Box sx={{ px: { xs: 2, sm: 3 }, pt: 2.5, pb: 1.5 }}>
         <Typography sx={{ fontSize: '1.125rem', fontWeight: 600, color: colors.text.dark }}>
-          Affected Plugins ({sorted.length})
+          Affected Plugins ({pluginCount})
         </Typography>
       </Box>
       <TableContainer>

@@ -46,14 +46,11 @@ describe('RecipeDetail integration (report.json fixture)', () => {
     console.log(`  RecipeDetail integration : validated ${Object.keys(report.recipes).length} recipes`);
   });
 
-  it('getRecipe returns not-found error for invalid recipe ID', async () => {
+  it('getRecipe returns null data for invalid recipe ID', async () => {
     const { dataClient } = await import('../../src/lib/dataClient');
 
     const result = await dataClient.getRecipe('io.jenkins.tools.pluginmodernizer.NonExistentRecipe');
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toContain('not found');
-    console.log('  RecipeDetail integration : non-existent recipe returns error');
+    expect(result).toEqual({ ok: true, data: null });
   });
 
   it('success + failure counts are within totalApplications for all recipes', async () => {

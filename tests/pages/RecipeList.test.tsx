@@ -119,7 +119,7 @@ describe('RecipeList', () => {
     console.log(`  RecipeList   : all 5 short recipe names rendered, "5 total" shown`);
   });
 
-  it('filters recipes by search text (case-insensitive)', async () => {
+  it('ignores case and surrounding whitespace in recipe searches', async () => {
     mockClient.getAllRecipes.mockResolvedValue({ ok: true, data: mockRecipes });
 
     renderRecipeList();
@@ -129,14 +129,14 @@ describe('RecipeList', () => {
     });
 
     const searchInput = screen.getByPlaceholderText('Search a recipe…');
-    fireEvent.change(searchInput, { target: { value: 'JUNIT' } });
+    fireEvent.change(searchInput, { target: { value: ' JUNIT ' } });
 
     expect(screen.getByText('MigrateToJUnit5')).toBeDefined();
     expect(screen.queryByText('AddCodeOwner')).toBeNull();
     expect(screen.queryByText('SetupDependabot')).toBeNull();
     expect(screen.queryByText('SetupJenkinsfile')).toBeNull();
     expect(screen.queryByText('UpgradeNextMajorParentVersion')).toBeNull();
-    console.log(`  mock data    : search="JUNIT"`);
+    console.log(`  mock data    : search=" JUNIT "`);
     console.log(`  RecipeList   : only MigrateToJUnit5 visible`);
   });
 

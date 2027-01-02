@@ -160,6 +160,44 @@ describe('Dashboard', () => {
     console.log(`  Dashboard : ${charts.length} ECharts components rendered`);
   });
 
+  it.each([
+    { successfulMigrations: 814, expected: ['Success', 'Failed', 'Other'] },
+    { successfulMigrations: 864, expected: ['Success', 'Failed'] },
+  ])('shows $expected in the status chart', async ({ successfulMigrations, expected }) => {
+    mockClient.getSummary.mockResolvedValue({
+      ok: true,
+      data: { ...mockSummary, overview: { ...mockSummary.overview, successfulMigrations } },
+    });
+    renderDashboard();
+
+    const [statusChart] = await screen.findAllByTestId('echarts-mock');
+    const option = JSON.parse(statusChart.dataset.option ?? '{}');
+    expect(option.series[0].data.map((d: { name: string }) => d.name)).toEqual(expected);
+  });
+
+  it('shows months with no migrations as empty in the timeline', async () => {
+    mockClient.getSummary.mockResolvedValue({
+      ok: true,
+      data: {
+        ...mockSummary,
+        timeline: [
+          { month: '2025-11', success: 5, fail: 2, total: 7 },
+          { month: '2026-01', success: 300, fail: 12, total: 312 },
+        ],
+      },
+    });
+
+    renderDashboard();
+
+    const charts = await screen.findAllByTestId('echarts-mock');
+    const timeline = charts
+      .map((chart) => JSON.parse(chart.getAttribute('data-option')!))
+      .find((option) => option.xAxis?.data);
+    expect(timeline.xAxis.data).toEqual(['2025-11', '2025-12', '2026-01']);
+    expect(timeline.series[0].data).toEqual([5, 0, 300]);
+    expect(timeline.series[1].data).toEqual([2, 0, 12]);
+  });
+
   it('loads its data through the shared data client', async () => {
     renderDashboard();
 

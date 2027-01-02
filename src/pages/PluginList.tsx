@@ -28,7 +28,7 @@ export default function PluginList() {
 
   const filtered = useMemo(() => {
     if (!plugins) return [];
-    const needle = search.toLowerCase();
+    const needle = search.trim().toLowerCase();
     return plugins.filter((p) => {
       if (needle && !p.pluginName.toLowerCase().includes(needle)) return false;
       if (statusFilter !== 'all' && deriveStatus(p.migrations) !== statusFilter) return false;

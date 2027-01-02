@@ -363,6 +363,27 @@ describe('dataClient', () => {
       );
     });
 
+    it('does not count migrations with no recorded outcome as successful', async () => {
+      const report = makeReport({
+        overview: {
+          totalPlugins: 3,
+          totalMigrations: 6,
+          successfulMigrations: 4,
+          failedMigrations: 2,
+          successRate: 66.67,
+        },
+      });
+      mockFetchSuccess(report);
+      const client = await loadClient();
+
+      const result = await client.getSummary();
+
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.data.overview.successfulMigrations).toBe(3);
+      expect(result.data.overview.successRate).toBe(60);
+    });
+
     it('returns error on fetch failure', async () => {
       mockFetchFailure(500, 'Internal Server Error');
       const client = await loadClient();
@@ -418,18 +439,13 @@ describe('dataClient', () => {
       console.log(`  dataClient: recipeId=${result.data.recipeId}, totalApplications=${result.data.totalApplications}`);
     });
 
-    it('returns error for unknown recipe', async () => {
+    it('returns null data for unknown recipe', async () => {
       mockFetchSuccess(makeReport());
       const client = await loadClient();
 
       const result = await client.getRecipe('nonexistent');
 
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.error).toContain('nonexistent');
-        console.log(`  mock data : recipe "nonexistent" does not exist`);
-        console.log(`  dataClient: error="${result.error}"`);
-      }
+      expect(result).toEqual({ ok: true, data: null });
     });
   });
 
@@ -490,18 +506,13 @@ describe('dataClient', () => {
       );
     });
 
-    it('returns error for unknown plugin', async () => {
+    it('returns null data for unknown plugin', async () => {
       mockFetchSuccess(makeReport());
       const client = await loadClient();
 
       const result = await client.getPluginReport('nonexistent');
 
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.error).toContain('nonexistent');
-        console.log(`  mock data : plugin "nonexistent" does not exist`);
-        console.log(`  dataClient: error="${result.error}"`);
-      }
+      expect(result).toEqual({ ok: true, data: null });
     });
   });
 

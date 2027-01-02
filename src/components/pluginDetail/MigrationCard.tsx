@@ -120,7 +120,7 @@ export default function MigrationCard({ migration: m }: MigrationCardProps) {
           ml: 4.5,
           mb: 1.5,
           fontSize: '0.8rem',
-          color: colors.text.light,
+          color: colors.text.muted,
         }}
       >
         {m.pluginVersion && <MetaLabel label="Plugin" value={`v${m.pluginVersion}`} />}
@@ -251,7 +251,8 @@ export default function MigrationCard({ migration: m }: MigrationCardProps) {
           </Button>
         ) : (
           <Typography sx={{ fontSize: '0.85rem', color: colors.text.muted, fontStyle: 'italic' }}>
-            No PR created
+            {/* Records from before mid-June 2025 have no pullRequestUrl, so the PR may exist */}
+            {m.pullRequestUrl === undefined ? 'PR not recorded' : 'No PR created'}
           </Typography>
         )}
         {(m.additions != null || m.deletions != null) && (

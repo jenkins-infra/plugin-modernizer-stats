@@ -20,6 +20,7 @@ function isChunkLoadError(error: Error): boolean {
   return (
     error.name === 'ChunkLoadError' ||
     error.message.includes('Failed to fetch dynamically imported module') ||
+    error.message.includes('error loading dynamically imported module') ||
     error.message.includes('Loading chunk')
   );
 }
