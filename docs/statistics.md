@@ -24,7 +24,7 @@ the recipes, because the report also counts migrations with no recorded outcome 
   outcome. Percentages are each slice's share of all migrations.
 - **Recipe Performance** — the ten recipes with the **most applications**, ordered by volume rather
   than by success rate.
-- **Migration Timeline** — successes and failures per month.
+- **Migration Timeline** — successes and failures per month. Months with no migrations show as empty.
 - **Migration Tags** — how often each tag appears. A migration can carry several, so the counts add up
   to more than the number of migrations.
 - **Recipes with Most Failures** — up to eight recipes with their success and failure counts.
@@ -75,7 +75,8 @@ displays. The full id appears on hover.
 A recipe's own page adds its outcome split, including an **Other** slice for applications with no
 recorded outcome, a monthly timeline, a copy-ready `plugin-modernizer` command, and every plugin it was
 applied to. Those rows are applications, so a plugin the recipe ran against twice appears twice. A
-**Failed Plugins** table below lists the failed applications, most recent first.
+**Failed Plugins** table below lists the failed applications, most recent first. The number in each
+table's title counts every plugin once.
 
 ## Migrations are not pull requests
 

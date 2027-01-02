@@ -251,7 +251,8 @@ export default function MigrationCard({ migration: m }: MigrationCardProps) {
           </Button>
         ) : (
           <Typography sx={{ fontSize: '0.85rem', color: colors.text.muted, fontStyle: 'italic' }}>
-            No PR created
+            {/* Records from before mid-June 2025 have no pullRequestUrl, so the PR may exist */}
+            {m.pullRequestUrl === undefined ? 'PR not recorded' : 'No PR created'}
           </Typography>
         )}
         {(m.additions != null || m.deletions != null) && (

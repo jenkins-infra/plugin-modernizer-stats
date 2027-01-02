@@ -133,7 +133,7 @@ describe('PluginList', () => {
     console.log(`  PluginList   : all 3 plugin names rendered, "3 total" shown`);
   });
 
-  it('filters plugins by search text (case-insensitive)', async () => {
+  it('ignores case and surrounding whitespace in plugin searches', async () => {
     mockClient.getAllPlugins.mockResolvedValue({ ok: true, data: mockPlugins });
 
     renderPluginList();
@@ -143,12 +143,12 @@ describe('PluginList', () => {
     });
 
     const searchInput = screen.getByPlaceholderText('Search a plugin…');
-    fireEvent.change(searchInput, { target: { value: 'CUSTOM' } });
+    fireEvent.change(searchInput, { target: { value: ' CUSTOM ' } });
 
     expect(screen.getByText('CustomHistory')).toBeDefined();
     expect(screen.queryByText('BlazeMeterJenkinsPlugin')).toBeNull();
     expect(screen.queryByText('absint-a3')).toBeNull();
-    console.log(`  mock data    : search="CUSTOM"`);
+    console.log(`  mock data    : search=" CUSTOM "`);
     console.log(`  PluginList   : only CustomHistory visible`);
   });
 

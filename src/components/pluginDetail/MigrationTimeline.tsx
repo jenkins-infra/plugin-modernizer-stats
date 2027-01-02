@@ -4,6 +4,7 @@ import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import type { Migration } from '../../types';
 import { colors } from '../../theme';
+import { fillMonths } from '../../util/months';
 
 interface MigrationTimelineProps {
   migrations: Migration[];
@@ -23,9 +24,9 @@ export default function MigrationTimeline({ migrations }: MigrationTimelineProps
 
     if (buckets.size === 0) return null;
 
-    const months = [...buckets.keys()].sort();
-    const successData = months.map((m) => buckets.get(m)!.success);
-    const failData = months.map((m) => buckets.get(m)!.fail);
+    const months = fillMonths([...buckets.keys()]);
+    const successData = months.map((m) => buckets.get(m)?.success ?? 0);
+    const failData = months.map((m) => buckets.get(m)?.fail ?? 0);
 
     return {
       tooltip: { trigger: 'axis' },
